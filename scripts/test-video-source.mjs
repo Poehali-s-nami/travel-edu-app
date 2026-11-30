@@ -63,6 +63,27 @@ test("an empty or mismatched source cannot be saved as the newly chosen source",
   assert.equal(reference.validVideoSource("link", "javascript:void(0)"), false);
 });
 
+function loadReadyPrivatePlayer() {
+  const state = ["https://video.example.test/signed.mp4", "", 0];
+  return load("../src/components/PrivateVideoPlayer.tsx", {
+    react: {
+      useEffect() {}, useRef: (current) => ({ current }),
+      useState: () => [state.shift(), () => {}],
+    },
+    "@/lib/video-client": {},
+  }).PrivateVideoPlayer;
+}
+
+test("private player keeps playback controls but hides the download command", () => {
+  const video = loadReadyPrivatePlayer()({ id: "lesson", title: "Lesson" });
+  const markup = renderToStaticMarkup(video);
+  assert.match(markup, /<video[^>]+\bcontrols=""/);
+  assert.match(markup, /\bcontrolsList="nodownload"/i);
+  let prevented = false;
+  video.props.onContextMenu({ preventDefault() { prevented = true; } });
+  assert.equal(prevented, true);
+});
+
 test("legacy lessons keep their embedded player alongside private video lessons", () => {
   const { ContentModal } = load("../src/components/ContentModal.tsx", {
     "@/lib/video-reference": reference,

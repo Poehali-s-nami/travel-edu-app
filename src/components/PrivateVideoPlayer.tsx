@@ -22,8 +22,9 @@ export function PrivateVideoPlayer({ id, title }: { id: string; title: string })
     <button type="button" className="underline" onClick={() => { setError(""); setUrl(""); setAttempt((count) => count + 1); }}>Повторить</button>
   </div>;
   if (!url) return <p role="status" className="p-4">Загружаем видео…</p>;
-  return <video src={url} aria-label={title} controls playsInline preload="metadata"
+  return <video src={url} aria-label={title} controls controlsList="nodownload" playsInline preload="metadata"
     className="h-full w-full bg-black"
+    onContextMenu={(event) => event.preventDefault()}
     onLoadedMetadata={(event) => { if (position.current > 0) event.currentTarget.currentTime = position.current; }}
     onError={(event) => {
       position.current = event.currentTarget.currentTime;
