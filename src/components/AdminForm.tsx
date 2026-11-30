@@ -60,6 +60,8 @@ import {
 import { loginToFirebaseEmail, normalizeLogin } from "@/lib/access";
 import { categoryKey, formatDate, normalizeCategory, uniqueSorted, videoFormat, videoFormats } from "@/lib/materials";
 import { TrackInfoEditor } from "@/components/TrackInfoEditor";
+import { VideoSourceField } from "@/components/VideoSourceField";
+import { validVideoSource, videoSourceOf, type VideoSource } from "@/lib/video-reference";
 import { TrackPreview } from "@/components/TrackPreview";
 import { TrackMaterialPicker } from "@/components/TrackMaterialPicker";
 import { TrainingGroupsWorkspace } from "@/components/TrainingGroupsWorkspace";
@@ -1787,11 +1789,24 @@ function MaterialCreateForm({
 }) {
   const isWebinar = mode === "webinar";
   const formRef = useRef<HTMLFormElement>(null);
+  const [uploading, setUploading] = useState(false);
+  const latestForm = useRef(form);
+  latestForm.current = form;
+  const [sourceChoice, setSourceChoice] = useState<VideoSource | null>(null);
+  const [sourceError, setSourceError] = useState("");
+  const videoSource = sourceChoice ?? videoSourceOf(form.url);
   const emptyForm = { ...initialMaterialForm, type: (isWebinar ? "video" : "file") as MaterialType, format: isWebinar ? "Вебинар" : "PDF" };
   const save = useEditorDraft(form, async () => {
+    if (uploading) return false;
+    if (isWebinar && !validVideoSource(videoSource, form.url)) {
+      setSourceError(videoSource === "file" ? "Сначала загрузите MP4." : "Введите ссылку на видео.");
+      return false;
+    }
     if (!formRef.current?.reportValidity()) return false;
-    return onSubmit();
-  }, () => onFormChange(emptyForm), emptyForm);
+    const saved = await onSubmit();
+    if (saved) { setSourceChoice(null); setSourceError(""); }
+    return saved;
+  }, () => { setSourceChoice(null); setSourceError(""); onFormChange(emptyForm); }, emptyForm);
 
   return (
     <form
@@ -1821,13 +1836,16 @@ function MaterialCreateForm({
           </label>
         ) : <TextField label="Формат базы знаний" value={form.format} list="knowledge-formats"
           placeholder="PDF, Документ, Таблица..." onChange={(value) => onFormChange({ ...form, format: value })} required />}
-        <TextField
-          label={isWebinar ? "Ссылка на видео" : "Ссылка на файл"}
-          value={form.url}
-          placeholder="https://..."
-          onChange={(value) => onFormChange({ ...form, url: value })}
-          required
-        />
+        {isWebinar ? <VideoSourceField source={videoSource} value={form.url} uploading={uploading} error={sourceError}
+          onBusy={setUploading}
+          onSourceChange={(source) => {
+            setSourceChoice(source);
+            setSourceError("");
+            onFormChange({ ...latestForm.current, url: "" });
+          }}
+          onChange={(url) => { setSourceError(""); onFormChange({ ...latestForm.current, url }); }} />
+          : <TextField label="Ссылка на файл" value={form.url} placeholder="https://..."
+            onChange={(value) => onFormChange({ ...form, url: value })} required />}
         <label className="text-sm font-medium text-slate-700 md:col-span-2">
           Описание
           <textarea value={form.description} onChange={(event) => onFormChange({ ...form, description: event.target.value })}
@@ -1937,7 +1955,7 @@ function MaterialCreateForm({
         </label>
         <AudiencePicker audience={form.audience} groups={groups} onChange={(audience) => onFormChange({ ...form, audience })} />
       </div>
-      <SubmitButton isSubmitting={isSubmitting} label="Добавить материал" />
+      <SubmitButton isSubmitting={isSubmitting || uploading} label="Добавить материал" />
     </form>
   );
 }
@@ -3217,6 +3235,10 @@ function MaterialEditor({
   const [category, setCategory] = useState(material.category.join(", "));
   const [coverUrl, setCoverUrl] = useState(material.coverUrl ?? "");
   const [url, setUrl] = useState(material.url);
+  const [sourceChoice, setSourceChoice] = useState<VideoSource | null>(null);
+  const [sourceError, setSourceError] = useState("");
+  const [uploading, setUploading] = useState(false);
+  const videoSource = sourceChoice ?? videoSourceOf(url);
   const [testUrl, setTestUrl] = useState(material.testUrl ?? "");
   const [format, setFormat] = useState(material.tab === "webinars" ? videoFormat(material.format) : material.format);
   const [duration, setDuration] = useState(material.duration);
@@ -3231,7 +3253,15 @@ function MaterialEditor({
   const payload = { hiddenFromLibrary, audience, title, description, url, testUrl, coverUrl, format, duration,
     category: material.tab === "webinars" ? splitCategories(category, allTopicOptions) : splitList(category), tags: splitList(tags),
     ...(material.tab === "webinars" ? { author: { name: speakerName, company: speakerCompany }, trendingStamp: trendingStamp || null } : {}) };
-  const save = useEditorDraft(payload, () => onUpdate(material.id, payload), () => {
+  const save = useEditorDraft(payload, async () => {
+    if (uploading) { setSourceError("Дождитесь завершения загрузки."); return false; }
+    if (material.type === "video" && (sourceChoice !== null || url !== material.url) && !validVideoSource(videoSource, url)) {
+      setSourceError(videoSource === "file" ? "Сначала загрузите MP4." : "Введите ссылку на видео.");
+      return false;
+    }
+    return onUpdate(material.id, payload);
+  }, () => {
+    setSourceChoice(null); setSourceError("");
     setTitle(material.title); setDescription(material.description); setUrl(material.url);
     setHiddenFromLibrary(material.hiddenFromLibrary ?? false); setTestUrl(material.testUrl ?? "");
     setAudience(material.audience ?? { mode: "everyone", roles: [], groupIds: [] });
@@ -3263,7 +3293,15 @@ function MaterialEditor({
         ) : <TextField label="Формат" value={format} onChange={setFormat} />}
         <TextField label="Длительность, минут" type="number" value={String(duration)}
           onChange={(value) => setDuration(Number(value))} required />
-        <TextField label="URL" value={url} onChange={setUrl} />
+        {material.type === "video" ? <VideoSourceField source={videoSource} value={url} uploading={uploading} error={sourceError}
+          onBusy={setUploading}
+          onSourceChange={(source) => {
+            setSourceChoice(source);
+            setSourceError("");
+            setUrl(source === videoSourceOf(material.url) ? material.url : "");
+          }}
+          onChange={(value) => { setSourceError(""); setUrl(value); }} />
+          : <TextField label="URL" value={url} onChange={setUrl} />}
         <TextField
           label="Ссылка на тестирование"
           value={testUrl}

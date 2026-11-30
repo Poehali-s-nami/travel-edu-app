@@ -1,7 +1,9 @@
 import { DELETE_STALE_MIGRATION_DOCUMENTS_SQL } from "./migration-cleanup";
 import { runScheduledSync } from "./scheduled-sync";
+import { signVideo, type VideoStorageEnv } from "./video-storage";
+import { videoObjectKey, MAX_VIDEO_BYTES } from "../../../src/lib/video-reference";
 
-interface Env {
+interface Env extends VideoStorageEnv {
   DB: D1Database;
   FIREBASE_PROJECT_ID: string;
   FIREBASE_API_KEY: string;
@@ -733,6 +735,67 @@ async function reconciliation(request: Request, env: Env, headers: HeadersInit) 
   }, 200, headers);
 }
 
+async function uploadVideo(request: Request, env: Env, headers: HeadersInit) {
+  if (!await verifyAdmin(request, env)) return json({ message: "Требуется доступ администратора." }, 403, headers);
+  const input = await request.json().catch(() => null) as { size?: number } | null;
+  if (!input || typeof input.size !== "number" || !Number.isSafeInteger(input.size) ||
+      input.size <= 0 || input.size > MAX_VIDEO_BYTES) {
+    return json({ message: "Выберите MP4 до 1 ГиБ." }, 400, headers);
+  }
+  const key = `lessons/${crypto.randomUUID()}.mp4`;
+  const url = await signVideo(env, key, "PUT", 900, input.size);
+  if (!url) return json({ message: "Видеохранилище ещё не подключено." }, 503, headers);
+  return json({ url, reference: `hetzner:${key}` }, 200, headers);
+}
+
+async function playbackVideo(request: Request, env: Env, headers: HeadersInit) {
+  const authUser = await verifyFirebaseUser(request, env);
+  if (!authUser?.localId || authUser.disabled) return json({ message: "Требуется вход." }, 401, headers);
+  const input = await request.json().catch(() => null) as { materialId?: unknown } | null;
+  const id = input?.materialId;
+  if (typeof id !== "string" || !id || id.length > 512 || id.includes("/") || id === "." || id === "..") {
+    return json({ message: "Некорректный материал." }, 400, headers);
+  }
+
+  const token = await firestoreToken(env);
+  const isAdmin = authUser.email?.toLowerCase() === env.ADMIN_EMAIL.toLowerCase();
+  const profileDocument = isAdmin ? null : await readFirestoreDocument(env, token, "accessUsers", authUser.localId);
+  const profile = profileDocument ? decodeFields(profileDocument.fields) : null;
+  const denied = () => json({ message: "Видео недоступно." }, 403, headers);
+  if (!isAdmin && (!profile || profile.active !== true || profile.archived === true ||
+      profile.passwordResetRequested === true || (profile.claimState ?? "claimed") !== "claimed")) return denied();
+
+  const document = await readFirestoreDocument(env, token, "materials", id);
+  const material = document ? decodeFields(document.fields) : null;
+  const key = videoObjectKey(material?.url);
+  if (!material || material.type !== "video" || !key) return denied();
+
+  if (!isAdmin) {
+    if (material.archived === true || profile?.trainingRole === "EXTERNAL") return denied();
+    const user = {
+      trainingRole: text(profile?.trainingRole),
+      officeIds: stringList(profile?.officeIds),
+      groupIds: stringList(profile?.groupIds)
+    };
+    const audience = material.audience as { mode?: unknown; groupIds?: unknown } | undefined;
+    const groups = new Set<string>();
+    if (!canAccessContent(audience, user, groups) && audience?.mode === "restricted") {
+      const memberships = new Set([...user.groupIds, ...user.officeIds.map(officeGroupId)]);
+      const matches = [...new Set(stringList(audience.groupIds))]
+        .filter((groupId) => memberships.has(groupId) && !groupId.includes("/") && groupId !== "." && groupId !== "..");
+      await Promise.all(matches.map(async (groupId) => {
+        const group = await readFirestoreDocument(env, token, "trainingGroups", groupId);
+        if (group && decodeFields(group.fields).archived !== true) groups.add(groupId);
+      }));
+    }
+    if (!canAccessContent(audience, user, groups)) return denied();
+  }
+
+  const remaining = 900;
+  const url = await signVideo(env, key, "GET", remaining);
+  return url ? json({ url }, 200, headers) : json({ message: "Видеохранилище ещё не подключено." }, 503, headers);
+}
+
 async function catalog(request: Request, env: Env, headers: HeadersInit) {
   const authUser = await verifyFirebaseUser(request, env);
   if (!authUser?.localId || authUser.disabled) {
@@ -797,6 +860,12 @@ export default {
       }
       if (request.method === "GET" && url.pathname === "/v1/catalog") {
         return await catalog(request, env, headers);
+      }
+      if (request.method === "POST" && url.pathname === "/admin/video-upload") {
+        return await uploadVideo(request, env, { ...headers, "cache-control": "private, no-store" });
+      }
+      if (request.method === "POST" && url.pathname === "/v1/video-playback") {
+        return await playbackVideo(request, env, { ...headers, "cache-control": "private, no-store" });
       }
       if (request.method === "POST" && url.pathname === "/admin/sync-documents") {
         return await syncDocuments(request, env, headers);

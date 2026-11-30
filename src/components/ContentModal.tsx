@@ -3,6 +3,8 @@
 import { useEffect, useState } from "react";
 import { CheckCircle2, ExternalLink, Share2, X } from "lucide-react";
 import { getYouTubeEmbedUrl } from "@/lib/youtube";
+import { videoObjectKey } from "@/lib/video-reference";
+import { PrivateVideoPlayer } from "@/components/PrivateVideoPlayer";
 import type { Material } from "@/types/material";
 
 type ContentModalProps = {
@@ -114,6 +116,7 @@ export function ContentModal({
     }
   }
 
+  const privateVideo = material.type === "video" && Boolean(videoObjectKey(material.url));
   const previewUrl =
     material.type === "video"
       ? getVideoPreviewUrl(material.url)
@@ -151,7 +154,7 @@ export function ContentModal({
 
         <div className="h-[30dvh] min-h-[12rem] shrink-0 bg-slate-100 p-3 sm:min-h-0 sm:flex-1 sm:p-5">
           <div className="h-full min-h-0 overflow-hidden rounded-xl bg-white shadow-sm">
-            <iframe
+            {privateVideo ? <PrivateVideoPlayer key={material.id + material.url} id={material.id} title={material.title} /> : <iframe
               src={previewUrl}
               title={material.title}
               className="h-full w-full"
@@ -161,7 +164,7 @@ export function ContentModal({
                   : undefined
               }
               allowFullScreen
-            />
+            />}
           </div>
         </div>
 
@@ -214,7 +217,7 @@ export function ContentModal({
                 <Share2 size={16} />
                 Поделиться
               </button>
-              <a
+              {!privateVideo && <a
                 href={material.url}
                 target="_blank"
                 rel="noreferrer"
@@ -222,7 +225,7 @@ export function ContentModal({
               >
                 <ExternalLink size={16} />
                 Открыть источник
-              </a>
+              </a>}
             </div>
           </div>
           {saveError ? <p role="alert" className="text-sm text-red-700">{saveError}</p> : null}

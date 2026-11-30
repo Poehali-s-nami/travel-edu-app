@@ -1,0 +1,82 @@
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import ts from "typescript";
+
+const require = createRequire(import.meta.url);
+function load(path, dependencies = {}) {
+  const source = readFileSync(new URL(path, import.meta.url), "utf8");
+  const { outputText } = ts.transpileModule(source, { compilerOptions: {
+    module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022
+  } });
+  const module = { exports: {} };
+  new Function("require", "module", "exports", outputText)(
+    (name) => dependencies[name] ?? require(name), module, module.exports
+  );
+  return module.exports;
+}
+
+const reference = load("../src/lib/video-reference.ts");
+const { VideoSourceField } = load("../src/components/VideoSourceField.tsx", {
+  "@/lib/video-reference": reference,
+  "@/components/VideoUpload": { VideoUpload: () => createElement("input", { type: "file" }) }
+});
+
+test("only the active source is rendered; file upload is gated by the pilot flag", () => {
+  const prior = process.env.NEXT_PUBLIC_VIDEO_PILOT;
+  const render = (source, uploading = false) => renderToStaticMarkup(createElement(VideoSourceField, {
+    source, uploading, value: "", error: "", onSourceChange() {}, onChange() {}, onBusy() {}
+  }));
+  try {
+    process.env.NEXT_PUBLIC_VIDEO_PILOT = "1";
+    const link = render("link");
+    assert.match(link, /<select/);
+    assert.match(link, /Загрузить файл/);
+    assert.match(link, /type="url"/);
+    assert.doesNotMatch(link, /type="file"/);
+    const file = render("file", true);
+    assert.match(file, /<select[^>]*disabled/);
+    assert.match(file, /type="file"/);
+    assert.doesNotMatch(file, /type="url"/);
+    delete process.env.NEXT_PUBLIC_VIDEO_PILOT;
+    assert.doesNotMatch(render("link"), /<select|Загрузить файл/);
+  } finally {
+    if (prior === undefined) delete process.env.NEXT_PUBLIC_VIDEO_PILOT;
+    else process.env.NEXT_PUBLIC_VIDEO_PILOT = prior;
+  }
+});
+
+test("an empty or mismatched source cannot be saved as the newly chosen source", () => {
+  const file = "hetzner:lessons/12345678-abcd-4321-8888-123456789abc.mp4";
+  const link = "https://www.youtube.com/watch?v=example";
+  assert.equal(reference.videoSourceOf(file), "file");
+  assert.equal(reference.videoSourceOf(link), "link");
+  assert.equal(reference.validVideoSource("file", file), true);
+  assert.equal(reference.validVideoSource("link", link), true);
+  assert.equal(reference.validVideoSource("file", link), false);
+  assert.equal(reference.validVideoSource("link", file), false);
+  assert.equal(reference.validVideoSource("file", ""), false);
+  assert.equal(reference.validVideoSource("link", ""), false);
+  assert.equal(reference.validVideoSource("link", "javascript:void(0)"), false);
+});
+
+test("legacy lessons keep their embedded player alongside private video lessons", () => {
+  const { ContentModal } = load("../src/components/ContentModal.tsx", {
+    "@/lib/video-reference": reference,
+    "@/lib/youtube": load("../src/lib/youtube.ts"),
+    "@/components/PrivateVideoPlayer": { PrivateVideoPlayer: () => createElement("video", { controls: true }) },
+  });
+  const render = (url) => renderToStaticMarkup(createElement(ContentModal, {
+    material: { id: "lesson", type: "video", title: "Lesson", format: "Video", description: "Test", category: [], tags: [], url },
+    onClose() {},
+  }));
+  const legacy = render("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+  assert.match(legacy, /<iframe[^>]+src="https:\/\/www\.youtube(?:-nocookie)?\.com\/embed\/dQw4w9WgXcQ/);
+  assert.match(legacy, /Открыть источник/);
+  const privateVideo = render("hetzner:lessons/12345678-abcd-4321-8888-123456789abc.mp4");
+  assert.match(privateVideo, /<video/);
+  assert.doesNotMatch(privateVideo, /<iframe|Открыть источник|hetzner:/);
+});
