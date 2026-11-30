@@ -124,6 +124,9 @@ export async function POST(request: NextRequest) {
     if (record.fields?.role?.stringValue === "admin") {
       return json({ message: "Роль администратора здесь не изменяется." }, 403);
     }
+    if (record.fields?.trainingRole?.stringValue === "EXTERNAL") {
+      return json({ message: "У внешнего ученика меняются группа и срок, а не учебная роль." }, 409);
+    }
     if (!record.updateTime) throw new Error("Access user update time is missing");
 
     const crmTypes = (record.fields?.crmUserTypes?.arrayValue?.values ?? [])

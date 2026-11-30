@@ -4,7 +4,7 @@ export type TrendingStamp = "Must read" | "Полезно знать" | "Гор�
 
 export type ContentAudience = {
   mode: "everyone" | "restricted";
-  roles: Array<"HEAD" | "MANAGER" | "EMPLOYEE" | "PARTNER">;
+  roles: Array<"HEAD" | "MANAGER" | "EMPLOYEE" | "PARTNER" | "EXTERNAL">;
   groupIds: string[];
 };
 

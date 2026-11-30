@@ -2,6 +2,7 @@ import { DELETE_STALE_MIGRATION_DOCUMENTS_SQL } from "./migration-cleanup";
 import { runScheduledSync } from "./scheduled-sync";
 import { signVideo, type VideoStorageEnv } from "./video-storage";
 import { videoObjectKey, MAX_VIDEO_BYTES } from "../../../src/lib/video-reference";
+import { hasCurrentAccess } from "../../../src/lib/access-expiry";
 
 interface Env extends VideoStorageEnv {
   DB: D1Database;
@@ -118,10 +119,10 @@ function canAccessContent(
   user: { trainingRole: string; groupIds: string[]; officeIds: string[] },
   activeGroupIds: ReadonlySet<string>
 ) {
-  if (!audience) return true;
+  if (!audience) return user.trainingRole !== "EXTERNAL";
   if (typeof audience !== "object") return false;
   const value = audience as { mode?: unknown; roles?: unknown; groupIds?: unknown };
-  if (value.mode === "everyone") return true;
+  if (value.mode === "everyone") return user.trainingRole !== "EXTERNAL";
   if (value.mode !== "restricted") return false;
   if (stringList(value.roles).includes(user.trainingRole)) return true;
   const memberships = new Set([...user.groupIds, ...user.officeIds.map(officeGroupId)]);
@@ -456,7 +457,7 @@ async function syncConfirmedView(request: Request, env: Env, headers: HeadersIni
   if (!isAdmin) {
     const profileDocument = await readFirestoreDocument(env, token, "accessUsers", authUser.localId);
     const profile = profileDocument ? decodeFields(profileDocument.fields) : null;
-    if (!profile || profile.active !== true || profile.archived === true ||
+    if (!profile || profile.active !== true || profile.archived === true || !hasCurrentAccess(profile) ||
         profile.passwordResetRequested === true || (profile.claimState ?? "claimed") !== "claimed") {
       return json({ message: "Нет доступа." }, 403, headers);
     }
@@ -523,7 +524,7 @@ async function completeProgress(request: Request, env: Env, headers: HeadersInit
     ? null
     : await readFirestoreDocument(env, token, "accessUsers", authUser.localId);
   const profile = profileDocument ? decodeFields(profileDocument.fields) : null;
-  if (!isAdmin && (!profile || profile.active !== true || profile.archived === true ||
+  if (!isAdmin && (!profile || profile.active !== true || profile.archived === true || !hasCurrentAccess(profile) ||
       profile.passwordResetRequested === true || (profile.claimState ?? "claimed") !== "claimed")) {
     return json({ message: "Нет доступа." }, 403, headers);
   }
@@ -762,7 +763,7 @@ async function playbackVideo(request: Request, env: Env, headers: HeadersInit) {
   const profileDocument = isAdmin ? null : await readFirestoreDocument(env, token, "accessUsers", authUser.localId);
   const profile = profileDocument ? decodeFields(profileDocument.fields) : null;
   const denied = () => json({ message: "Видео недоступно." }, 403, headers);
-  if (!isAdmin && (!profile || profile.active !== true || profile.archived === true ||
+  if (!isAdmin && (!profile || profile.active !== true || profile.archived === true || !hasCurrentAccess(profile) ||
       profile.passwordResetRequested === true || (profile.claimState ?? "claimed") !== "claimed")) return denied();
 
   const document = await readFirestoreDocument(env, token, "materials", id);
@@ -771,7 +772,7 @@ async function playbackVideo(request: Request, env: Env, headers: HeadersInit) {
   if (!material || material.type !== "video" || !key) return denied();
 
   if (!isAdmin) {
-    if (material.archived === true || profile?.trainingRole === "EXTERNAL") return denied();
+    if (material.archived === true) return denied();
     const user = {
       trainingRole: text(profile?.trainingRole),
       officeIds: stringList(profile?.officeIds),
@@ -791,8 +792,12 @@ async function playbackVideo(request: Request, env: Env, headers: HeadersInit) {
     if (!canAccessContent(audience, user, groups)) return denied();
   }
 
-  const remaining = 900;
-  const url = await signVideo(env, key, "GET", remaining);
+  const remaining = profile?.trainingRole === "EXTERNAL"
+    ? Math.floor((Number(profile.accessExpiresAtMs) - Date.now()) / 1000)
+    : 900;
+  const expiresIn = Math.min(900, remaining);
+  if (expiresIn < 1) return denied();
+  const url = await signVideo(env, key, "GET", expiresIn);
   return url ? json({ url }, 200, headers) : json({ message: "Видеохранилище ещё не подключено." }, 503, headers);
 }
 
@@ -806,7 +811,7 @@ async function catalog(request: Request, env: Env, headers: HeadersInit) {
     ? null
     : await readFirestoreDocument(env, await firestoreToken(env), "accessUsers", authUser.localId);
   const profile = profileDocument ? decodeFields(profileDocument.fields) : null;
-  if (!isAdmin && (!profile || profile.active !== true || profile.archived === true ||
+  if (!isAdmin && (!profile || profile.active !== true || profile.archived === true || !hasCurrentAccess(profile) ||
       profile.passwordResetRequested === true || (profile.claimState ?? "claimed") !== "claimed")) {
     return json({ message: "Нет доступа." }, 403, headers);
   }

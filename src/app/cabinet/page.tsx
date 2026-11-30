@@ -5,6 +5,7 @@ import Link from "next/link";
 import { onAuthStateChanged, signOut, User } from "firebase/auth";
 import { collection, doc, onSnapshot, query, Timestamp, where } from "firebase/firestore";
 import { PasswordChangeGate } from "@/components/PasswordChangeGate";
+import { useCourseAccessExpired } from "@/lib/use-course-access";
 import {
   PersonalCabinet,
   type CabinetMaterial,
@@ -70,6 +71,7 @@ export default function CabinetPage() {
             officeIds: Array.isArray(data.officeIds) ? data.officeIds : [],
             groupIds: Array.isArray(data.groupIds) ? data.groupIds : [],
             trainingRole: data.trainingRole,
+            accessExpiresAtMs: data.accessExpiresAtMs,
             email: data.email ?? "",
             phone: data.phone ?? "",
             role: data.role ?? "user",
@@ -96,8 +98,10 @@ export default function CabinetPage() {
     );
   }, [user]);
 
+  const courseExpired = useCourseAccessExpired(profile);
+
   useEffect(() => {
-    if (!user || !db || !profile?.active || profile.archived || profile.passwordResetRequested || profile.claimState !== "claimed") {
+    if (!user || !db || !profile?.active || profile.archived || courseExpired || profile.passwordResetRequested || profile.claimState !== "claimed") {
       setStudyLoaded(false);
       setMaterials([]);
       setTracks([]);
@@ -153,10 +157,10 @@ export default function CabinetPage() {
       cancelled = true;
       unsubProgress();
     };
-  }, [user, profile?.active, profile?.archived, profile?.passwordResetRequested, profile?.claimState, contentMembershipKey]);
+  }, [user, profile?.active, profile?.archived, profile?.passwordResetRequested, profile?.claimState, contentMembershipKey, courseExpired]);
 
   useEffect(() => {
-    if (!user || !db || !profile?.active || profile.archived || profile.passwordResetRequested) {
+    if (!user || !db || !profile?.active || profile.archived || courseExpired || profile.passwordResetRequested) {
       setGroups([]);
       setGroupsLoaded(false);
       return;
@@ -181,7 +185,7 @@ export default function CabinetPage() {
       setGroupsError(true);
       setGroupsLoaded(true);
     });
-  }, [user, profile?.active, profile?.archived, profile?.passwordResetRequested]);
+  }, [user, profile?.active, profile?.archived, profile?.passwordResetRequested, courseExpired]);
 
   if (!authLoaded || (user && !profileLoaded)) {
     return <main className="flex min-h-screen items-center justify-center bg-slate-50 text-sm text-slate-500">Загружаем кабинет...</main>;
@@ -192,6 +196,9 @@ export default function CabinetPage() {
   }
   if (profileLoadError) {
     return <main className="flex min-h-screen items-center justify-center bg-slate-50 px-4"><div className="text-center"><p className="text-lg font-semibold text-slate-900">Не удалось загрузить профиль</p><p className="mt-2 text-sm text-slate-600">Сервис данных временно недоступен. Попробуйте позже.</p><Link href="/" className="mt-4 inline-block text-[#c95b00]">На главную</Link></div></main>;
+  }
+  if (courseExpired) {
+    return <main className="flex min-h-screen items-center justify-center px-4"><div className="text-center"><p>Срок доступа к курсам истёк. Ваш прогресс сохранён.</p><Link href="/" className="mt-4 inline-block text-[#c95b00]">На главную</Link></div></main>;
   }
   if (!profile || !profile.active || profile.archived) {
     return <main className="flex min-h-screen items-center justify-center bg-slate-50 px-4"><div className="text-center"><p className="text-lg font-semibold text-slate-900">Доступ приостановлен</p><Link href="/" className="mt-4 inline-block text-[#c95b00]">На главную</Link></div></main>;

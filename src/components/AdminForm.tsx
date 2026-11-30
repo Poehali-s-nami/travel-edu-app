@@ -62,6 +62,7 @@ import { categoryKey, formatDate, normalizeCategory, uniqueSorted, videoFormat, 
 import { TrackInfoEditor } from "@/components/TrackInfoEditor";
 import { VideoSourceField } from "@/components/VideoSourceField";
 import { validVideoSource, videoSourceOf, type VideoSource } from "@/lib/video-reference";
+import { courseAccessDate, courseAccessEnd, hasCurrentAccess } from "@/lib/access-expiry";
 import { TrackPreview } from "@/components/TrackPreview";
 import { TrackMaterialPicker } from "@/components/TrackMaterialPicker";
 import { TrainingGroupsWorkspace } from "@/components/TrainingGroupsWorkspace";
@@ -102,6 +103,7 @@ const TRAINING_ROLE_LABELS: Record<TrainingRole, string> = {
   MANAGER: "Менеджер",
   EMPLOYEE: "Сотрудник",
   PARTNER: "Партнёр",
+  EXTERNAL: "Внешний",
   MANUAL_REVIEW: "Нужна проверка",
   ADMIN: "Администратор"
 };
@@ -124,7 +126,7 @@ type ArchiveFilter = "active" | "archived" | "all";
 type ParsedImportUser = {
   crmId: string;
   login: string;
-  loginSource?: "name_fallback";
+  loginSource?: "name_fallback" | "crm_login";
   displayName: string;
   office: string;
   officeIds: string[];
@@ -278,7 +280,8 @@ const initialManualUserForm = {
   office: "",
   email: "",
   phone: "",
-  trainingRole: "" as "" | "HEAD" | "MANAGER" | "EMPLOYEE" | "PARTNER",
+  trainingRole: "" as "" | "HEAD" | "MANAGER" | "EMPLOYEE" | "PARTNER" | "EXTERNAL",
+  accessUntil: "",
   groupIds: [] as string[],
   accessCode: ""
 };
@@ -567,7 +570,8 @@ function AdminWorkspace({
 
               return {
                 id: userDoc.id,
-                crmId: data.crmId ?? userDoc.id,
+                crmId: data.trainingRole === "EXTERNAL" ? undefined : data.crmId ?? userDoc.id,
+                accessExpiresAtMs: data.accessExpiresAtMs,
                 login: data.login ?? "",
                 normalizedLogin: data.normalizedLogin ?? "",
                 displayName: data.displayName ?? data.login ?? "Пользователь",
@@ -1050,15 +1054,22 @@ function AdminWorkspace({
       return;
     }
 
+    const external = manualUserForm.trainingRole === "EXTERNAL";
+    const expiresAt = courseAccessEnd(manualUserForm.accessUntil);
     const crmId = manualUserForm.crmId.trim();
     const login = manualUserForm.login.trim() || manualUserForm.displayName.trim();
     const displayName = manualUserForm.displayName.trim() || login;
     const accessCode = manualUserForm.accessCode.trim();
 
-    if (!crmId || !login || !manualUserForm.trainingRole || !PERSONAL_PASSWORD_PATTERN.test(accessCode)) {
+    if ((!external && !crmId) || !login || !manualUserForm.trainingRole || !PERSONAL_PASSWORD_PATTERN.test(accessCode)) {
       setMessage(
         "Заполните CRM ID, логин/ФИО, учебную роль и первоначальный пароль: минимум 6 символов, буква и цифра."
       );
+      return;
+    }
+    if (external && (!manualUserForm.login.trim() || !manualUserForm.displayName.trim() ||
+        !manualUserForm.email.trim() || !(expiresAt > Date.now()))) {
+      setMessage("Для внешнего ученика заполните логин, имя, почту и действующий срок доступа.");
       return;
     }
     if (manualUserForm.groupIds.some((id) => !trainingGroups.some((group) => group.id === id && !group.archived))) {
@@ -1085,14 +1096,14 @@ function AdminWorkspace({
       await setDoc(
         doc(db, "accessUsers", credential.user.uid),
         {
-          crmId,
+          ...(external ? { accessExpiresAtMs: expiresAt } : { crmId }),
           login,
           normalizedLogin: normalizeLogin(login),
           displayName,
-          office: manualUserForm.office.trim(),
+          office: external ? "" : manualUserForm.office.trim(),
           groupIds: manualUserForm.groupIds,
           email: manualUserForm.email.trim(),
-          phone: manualUserForm.phone.trim(),
+          phone: external ? "" : manualUserForm.phone.trim(),
           role: "user",
           trainingRole: manualUserForm.trainingRole,
           trainingRoleManual: true,
@@ -2074,19 +2085,18 @@ function ManualUserCreateForm({
           Добавить пользователя вручную
         </h3>
         <p className="max-w-3xl text-sm leading-6 text-slate-500">
-          Используйте это для новых сотрудников между CRM-импортами. CRM ID нужен,
-          чтобы следующий импорт обновил эту запись, а не создал дубль.
+          Для сотрудника укажите CRM ID, для ученика выберите роль «Внешний».
         </p>
       </div>
 
       <div className="mt-5 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-        <TextField
-          label="CRM ID"
+        {form.trainingRole !== "EXTERNAL" && <TextField
+          label="CRM ID пользователя"
           value={form.crmId}
-          placeholder="ID пользователя из CRM"
+          placeholder="Из карточки сотрудника, не ID офиса"
           onChange={(value) => onFormChange({ ...form, crmId: value })}
           required
-        />
+        />}
         <TextField
           label="Логин или ФИО для входа"
           value={form.login}
@@ -2099,12 +2109,13 @@ function ManualUserCreateForm({
           value={form.displayName}
           placeholder="Как показывать в админке"
           onChange={(value) => onFormChange({ ...form, displayName: value })}
+          required={form.trainingRole === "EXTERNAL"}
         />
-        <TextField
+        {form.trainingRole !== "EXTERNAL" && <TextField
           label="Название офиса"
           value={form.office}
           onChange={(value) => onFormChange({ ...form, office: value })}
-        />
+        />}
         <label className="text-sm font-medium text-slate-700">Учебная роль
           <select value={form.trainingRole} onChange={(event) => onFormChange({ ...form, trainingRole: event.target.value as typeof form.trainingRole })}
             className="mt-2 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm" required>
@@ -2113,6 +2124,7 @@ function ManualUserCreateForm({
             <option value="MANAGER">Менеджер</option>
             <option value="EMPLOYEE">Сотрудник</option>
             <option value="PARTNER">Партнёр</option>
+            <option value="EXTERNAL">Внешний</option>
           </select>
         </label>
         <fieldset className="min-w-0 text-sm font-medium text-slate-700">
@@ -2132,12 +2144,15 @@ function ManualUserCreateForm({
           type="email"
           value={form.email}
           onChange={(value) => onFormChange({ ...form, email: value })}
+          required={form.trainingRole === "EXTERNAL"}
         />
-        <TextField
+        {form.trainingRole === "EXTERNAL" ? <TextField label="Доступ до (включительно, Казахстан)"
+          type="date" value={form.accessUntil} required
+          onChange={(value) => onFormChange({ ...form, accessUntil: value })} /> : <TextField
           label="Телефон"
           value={form.phone}
           onChange={(value) => onFormChange({ ...form, phone: value })}
-        />
+        />}
         <TextField
           label="Первоначальный пароль"
           type="password"
@@ -2541,12 +2556,14 @@ function UsersWorkspace({
   onWebImportSubmit: (event: FormEvent<HTMLFormElement>) => void;
 }) {
   const [search, setSearch] = useState("");
-  const [status, setStatus] = useState<"active" | "archived" | "all">("active");
+  const [status, setStatus] = useState<"active" | "expired" | "archived" | "all">("active");
   const [roleFilter, setRoleFilter] = useState<"all" | "missing" | TrainingRole>("all");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const normalizedSearch = search.trim().toLowerCase();
   const filteredUsers = users.filter((accessUser) => {
-    if (status === "active" && (!accessUser.active || accessUser.archived)) {
+    const expired = !hasCurrentAccess(accessUser);
+    if (status === "expired" && (!expired || accessUser.archived)) return false;
+    if (status === "active" && (!accessUser.active || accessUser.archived || expired)) {
       return false;
     }
 
@@ -2646,6 +2663,7 @@ function UsersWorkspace({
         <div className="mt-4 flex flex-wrap gap-2">
           {([
             ["active", "Активные"],
+            ["expired", "Срок истёк"],
             ["archived", "Архив"],
             ["all", "Все"]
           ] as const).map(([value, label]) => (
@@ -2691,6 +2709,7 @@ function UsersWorkspace({
                       <span className="mt-1 block truncate text-[11px] text-slate-500">
                         {accessUser.trainingRole ? TRAINING_ROLE_LABELS[accessUser.trainingRole] : "Без учебной роли"}
                         {accessUser.trainingRoleManual ? " · вручную" : ""}
+                        {!hasCurrentAccess(accessUser) ? " · срок истёк" : ""}
                       </span>
                       {accessUser.manual ? (
                         <span className="mt-2 inline-flex rounded-full bg-orange-50 px-2 py-0.5 text-[11px] font-medium text-[#b95200]">
@@ -2743,6 +2762,8 @@ function UserEditor({
   const [office, setOffice] = useState(accessUser.office ?? "");
   const [email, setEmail] = useState(accessUser.email ?? "");
   const [phone, setPhone] = useState(accessUser.phone ?? "");
+  const external = accessUser.trainingRole === "EXTERNAL";
+  const [accessUntil, setAccessUntil] = useState(() => courseAccessDate(accessUser.accessExpiresAtMs));
   const [temporaryPassword, setTemporaryPassword] = useState("");
   const [resetMessage, setResetMessage] = useState("");
   const [resetting, setResetting] = useState(false);
@@ -2780,7 +2801,7 @@ function UserEditor({
   }
 
   async function impersonate() {
-    if (!auth?.currentUser || !accessUser.active || accessUser.archived ||
+    if (!auth?.currentUser || !accessUser.active || accessUser.archived || !hasCurrentAccess(accessUser) ||
         accessUser.passwordResetRequested || accessUser.claimState === "unclaimed" ||
         accessUser.claimState === "claiming" || accessUser.claimState === "manual_review") return;
     if (!window.confirm(`Войти под ${accessUser.displayName}? Все действия будут сохранены от имени сотрудника. Для возврата к админке потребуется войти снова.`)) return;
@@ -2840,7 +2861,7 @@ function UserEditor({
           <h3 className="text-lg font-semibold text-slate-950">{accessUser.login}</h3>
           <span
             className={`rounded-full px-2.5 py-1 text-xs font-medium ${
-              accessUser.active && !accessUser.archived
+              accessUser.active && !accessUser.archived && hasCurrentAccess(accessUser)
                 ? "bg-emerald-50 text-emerald-700"
                 : "bg-slate-100 text-slate-500"
             }`}
@@ -2851,20 +2872,22 @@ function UserEditor({
                 ? "Ожидает активации"
               : accessUser.claimState === "manual_review"
                 ? "Нужна проверка"
+              : !hasCurrentAccess(accessUser)
+                ? "Срок истёк"
               : accessUser.active
                 ? "Активен"
                 : "Заблокирован"}
           </span>
         </div>
         <p className="mt-2 break-all font-mono text-xs text-slate-400">
-          CRM ID: {accessUser.crmId ?? accessUser.id}
+          {external ? (hasCurrentAccess(accessUser) ? "Внешний ученик" : "Внешний ученик · срок истёк") : `CRM ID: ${accessUser.crmId ?? accessUser.id}`}
         </p>
         <p className="mt-1 break-all font-mono text-xs text-slate-400">
           Firebase UID: {accessUser.id}
         </p>
         <div className="mt-4 flex flex-wrap gap-2">
           <button type="button" onClick={() => void impersonate()}
-            disabled={impersonating || !accessUser.active || accessUser.archived || accessUser.passwordResetRequested || accessUser.claimState !== "claimed"}
+            disabled={impersonating || !accessUser.active || accessUser.archived || !hasCurrentAccess(accessUser) || accessUser.passwordResetRequested || accessUser.claimState !== "claimed"}
             className="inline-flex items-center gap-2 rounded-lg bg-[#ea6a00] px-3 py-2 text-sm font-semibold text-white hover:bg-[#cf5e00] disabled:cursor-not-allowed disabled:opacity-50">
             <LogIn size={16} />{impersonating ? "Входим..." : "Войти под пользователем"}
           </button>
@@ -2879,8 +2902,9 @@ function UserEditor({
 
       <div className="grid gap-4 md:grid-cols-2">
         <TextField label="Имя" value={displayName} onChange={setDisplayName} />
-        <TextField label="Название офиса" value={office} onChange={setOffice} />
-        <div className="text-sm font-medium text-slate-700">
+        {external ? <TextField label="Доступ до (включительно, Казахстан)" type="date"
+          value={accessUntil} onChange={setAccessUntil} /> : <TextField label="Название офиса" value={office} onChange={setOffice} />}
+        {!external && <div className="text-sm font-medium text-slate-700">
           <label htmlFor={`training-role-${accessUser.id}`}>Учебная роль</label>
           <div className="mt-2 flex flex-wrap gap-2">
             <select
@@ -2909,7 +2933,7 @@ function UserEditor({
             {accessUser.trainingRoleManual ? " · назначена вручную" : " · по CRM"}
           </p>
           {roleMessage ? <p role="status" className="mt-1 text-xs font-normal text-slate-700">{roleMessage}</p> : null}
-        </div>
+        </div>}
         <TextField label="Контактная почта" value={email} onChange={setEmail} />
         <TextField label="Телефон" value={phone} onChange={setPhone} />
       </div>
@@ -2957,8 +2981,10 @@ function UserEditor({
       <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-5">
         <button
           type="button"
+          disabled={external && !Number.isFinite(courseAccessEnd(accessUntil))}
           onClick={() =>
             void onUpdate(accessUser.id, {
+              ...(external ? { accessExpiresAtMs: courseAccessEnd(accessUntil) } : {}),
               displayName,
               office,
               email,
@@ -3461,7 +3487,7 @@ function AudiencePicker({ audience, groups, onChange }: {
     <label className="block text-sm text-slate-700">Показывать
       <select value={audience.mode} onChange={(event) => onChange({ ...audience, mode: event.target.value as ContentAudience["mode"] })}
         className="mt-2 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-slate-900">
-        <option value="everyone">Всем сотрудникам</option>
+        <option value="everyone">Всем сотрудникам (без внешних)</option>
         <option value="restricted">Выбранным ролям или группам</option>
       </select>
     </label>

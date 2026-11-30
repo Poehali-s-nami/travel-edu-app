@@ -1,5 +1,5 @@
 export type AccessUserRole = "user" | "manager" | "admin";
-export type TrainingRole = "HEAD" | "MANAGER" | "EMPLOYEE" | "PARTNER" | "MANUAL_REVIEW" | "ADMIN";
+export type TrainingRole = "HEAD" | "MANAGER" | "EMPLOYEE" | "PARTNER" | "EXTERNAL" | "MANUAL_REVIEW" | "ADMIN";
 
 export type AccessUser = {
   id: string;
@@ -18,6 +18,7 @@ export type AccessUser = {
   trainingRoleManual?: boolean;
   crmUserTypes?: string[];
   claimState?: "unclaimed" | "claiming" | "claimed" | "manual_review";
+  accessExpiresAtMs?: number;
   active: boolean;
   archived: boolean;
   manual?: boolean;

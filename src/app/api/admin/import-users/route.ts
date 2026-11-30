@@ -387,6 +387,7 @@ type AccessUserRecord = {
   normalizedLogin: string;
   email: string;
   source: string;
+  trainingRole: string;
   passwordResetRequested: boolean;
   passwordPolicyVersion: number;
   passwordChangedAt: string;
@@ -402,6 +403,7 @@ type AccessUserDocument = {
     normalizedLogin?: { stringValue?: string };
     email?: { stringValue?: string };
     source?: { stringValue?: string };
+    trainingRole?: { stringValue?: string };
     manual?: { booleanValue?: boolean };
     passwordResetRequested?: { booleanValue?: boolean };
     passwordPolicyVersion?: { integerValue?: string };
@@ -430,6 +432,7 @@ function accessUserRecord(document: AccessUserDocument): AccessUserRecord {
     email: (document.fields?.email?.stringValue ?? "").toLowerCase(),
     source: document.fields?.source?.stringValue ??
       (document.fields?.manual?.booleanValue ? "manual" : "crm"),
+    trainingRole: document.fields?.trainingRole?.stringValue ?? "",
     passwordResetRequested: document.fields?.passwordResetRequested?.booleanValue === true,
     passwordPolicyVersion: Number(document.fields?.passwordPolicyVersion?.integerValue ?? 0),
     passwordChangedAt: document.fields?.passwordChangedAt?.timestampValue ?? "",
@@ -556,6 +559,9 @@ async function resolveImportIdentity(
     throw new ImportIdentityConflict("CRM ID и логин указывают на разные аккаунты.");
   }
   const existing = byId[0] ?? byLogin[0];
+  if (existing?.trainingRole === "EXTERNAL") {
+    throw new ImportIdentityConflict("Логин или CRM ID совпадает с внешним учеником; его аккаунт не изменён.");
+  }
   if (existing && providedCrmId && existing.crmId !== providedCrmId &&
       !(existing.crmId === existing.uid && existing.uid.startsWith("crm_"))) {
     throw new ImportIdentityConflict("Логин уже связан с другим CRM ID.");
@@ -797,7 +803,7 @@ export async function POST(request: NextRequest) {
       : [];
     for (const crmId of new Set(blockedIds)) {
       if (typeof crmId !== "string" || !crmId.trim() || importedCrmIds.has(crmId.trim())) continue;
-      const matches = existingAccessUsers.filter((item) => item.crmId === crmId.trim());
+      const matches = existingAccessUsers.filter((item) => item.trainingRole !== "EXTERNAL" && item.crmId === crmId.trim());
       if (matches.length !== 1) {
         skipped += 1;
         console.warn("Blocked CRM ID without unique access profile", { crmId });
@@ -828,7 +834,7 @@ export async function POST(request: NextRequest) {
       );
       for (const user of existingAccessUsers) {
         const remainsInCrm = getUserKeys(user).some((key) => presentUserKeys.has(key));
-        if (user.source !== "manual" && !remainsInCrm) {
+        if (user.trainingRole !== "EXTERNAL" && user.source !== "manual" && !remainsInCrm) {
           writes.push(archiveWrite(user.name));
         }
 

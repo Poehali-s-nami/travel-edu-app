@@ -51,6 +51,8 @@ import { TrackCard } from "@/components/TrackCard";
 import { TrackModal } from "@/components/TrackModal";
 import { UserLogin } from "@/components/UserLogin";
 import { PasswordChangeGate } from "@/components/PasswordChangeGate";
+import { useCourseAccessExpired } from "@/lib/use-course-access";
+import { currentCatalogItem } from "@/lib/current-catalog-item";
 import { ADMIN_EMAIL, auth, db } from "@/lib/firebase";
 import { loadAccessibleContent } from "@/lib/content-client";
 import { syncConfirmedView } from "@/lib/d1-view-sync";
@@ -125,7 +127,8 @@ function addDemoMaterialsToMinimum(sourceMaterials: Material[]) {
 export default function Home() {
   const [materials, setMaterials] = useState<Material[]>(demoMaterials);
   const [tracks, setTracks] = useState<LearningTrack[]>(demoTracks);
-  const [activeTab, setActiveTab] = useState<AppTab>("webinars");
+  const [confirmedCatalogScope, setConfirmedCatalogScope] = useState<string | null>(null);
+  const [selectedTab, setActiveTab] = useState<AppTab>("webinars");
   const [filters, setFilters] = useState<FilterState>(emptyFilters);
   const [selectedMaterial, setSelectedMaterial] = useState<Material | null>(
     null
@@ -219,11 +222,15 @@ export default function Home() {
   }, []);
 
   const isAdmin = user?.email === ADMIN_EMAIL;
+  const externalLearner = !isAdmin && accessUser?.trainingRole === "EXTERNAL";
+  const activeTab = externalLearner && selectedTab === "calendar" ? "tracks" : selectedTab;
+  const courseExpired = useCourseAccessExpired(accessUser);
   const hasAccess =
-    isAdmin || Boolean(accessUser?.active && !accessUser.archived && accessUser.claimState === "claimed");
+    isAdmin || Boolean(accessUser?.active && !accessUser.archived && !courseExpired && accessUser.claimState === "claimed");
   const canUsePlatform = hasAccess &&
     (isAdmin || accessUser?.passwordResetRequested !== true);
-  const contentMembershipKey = JSON.stringify([accessUser?.trainingRole, accessUser?.groupIds, accessUser?.officeIds]);
+  const contentMembershipKey = JSON.stringify([user?.uid, accessUser?.trainingRole, accessUser?.groupIds, accessUser?.officeIds]);
+  const catalogConfirmed = isAdmin || (canUsePlatform && confirmedCatalogScope === contentMembershipKey);
 
   useEffect(() => {
     if (!db || !canUsePlatform) return;
@@ -274,6 +281,7 @@ export default function Home() {
           officeIds: Array.isArray(data.officeIds) ? data.officeIds : [],
           groupIds: Array.isArray(data.groupIds) ? data.groupIds : [],
           trainingRole: data.trainingRole,
+          accessExpiresAtMs: data.accessExpiresAtMs,
           email: data.email ?? "",
           phone: data.phone ?? "",
           role: data.role ?? "user",
@@ -475,6 +483,8 @@ export default function Home() {
 
   useEffect(() => {
     if (!user || isAdmin || !canUsePlatform) {
+      setConfirmedCatalogScope(null);
+      setSelectedTestUrl(null);
       setIsContentLoading(false);
       if (!isAdmin) {
         setMaterials([]);
@@ -486,6 +496,8 @@ export default function Home() {
     }
     let cancelled = false;
     let revision = 0;
+    setConfirmedCatalogScope(null);
+    setSelectedTestUrl(null);
     setMaterials([]);
     setTracks([]);
     setIsContentLoading(true);
@@ -502,11 +514,16 @@ export default function Home() {
           return views === material.views ? material : { ...material, views };
         }));
         setTracks(content.tracks);
+        setSelectedMaterial((previous) => currentCatalogItem(previous, content.materials, true));
+        setSelectedTrack((previous) => currentCatalogItem(previous, content.tracks, true));
+        setConfirmedCatalogScope(contentMembershipKey);
         setIsContentLoading(false);
         setContentLoadError(false);
       }).catch((error) => {
         if (cancelled || currentRevision !== revision) return;
         console.warn("Content could not be loaded:", error);
+        setConfirmedCatalogScope(null);
+        setSelectedTestUrl(null);
         setIsContentLoading(false);
         setContentLoadError(true);
       });
@@ -518,6 +535,7 @@ export default function Home() {
   }, [canUsePlatform, isAdmin, user, contentMembershipKey]);
 
   useEffect(() => {
+    if (!catalogConfirmed) return;
     const params = new URLSearchParams(window.location.search);
     const materialId = params.get("material");
     const trackId = params.get("track");
@@ -537,7 +555,7 @@ export default function Home() {
         setActiveTab("tracks");
       }
     }
-  }, [materials, tracks]);
+  }, [materials, tracks, catalogConfirmed]);
 
   function updateUrl(params: Record<string, string | null>) {
     const nextParams = new URLSearchParams(window.location.search);
@@ -703,6 +721,11 @@ export default function Home() {
     updateUrl({ track: null });
   }
 
+  const openCatalogMaterial = currentCatalogItem(selectedMaterial, materials, catalogConfirmed, isAdmin);
+  const openCatalogTrack = currentCatalogItem(selectedTrack, tracks, catalogConfirmed, isAdmin);
+  const openCatalogTest = selectedTestUrl &&
+    (openCatalogMaterial?.testUrl?.trim() === selectedTestUrl || openCatalogTrack?.testUrl?.trim() === selectedTestUrl);
+
   const activeMaterials = useMemo(
     () => materials.filter((material) => !material.archived),
     [materials]
@@ -860,10 +883,10 @@ export default function Home() {
         <section className="w-full max-w-md rounded-xl bg-white p-7 text-center shadow-md ring-1 ring-slate-200/70">
           <ShieldCheck className="mx-auto text-slate-300" size={34} />
           <h1 className="mt-4 text-xl font-semibold text-slate-950">
-             {accessLoadError ? "Не удалось проверить доступ" : "Доступ приостановлен"}
+             {courseExpired ? "Срок доступа к курсам истёк" : accessLoadError ? "Не удалось проверить доступ" : "Доступ приостановлен"}
           </h1>
           <p className="mt-2 text-sm leading-6 text-slate-500">
-             {accessLoadError
+             {courseExpired ? "Обратитесь в поддержку для продления доступа. Ваш прогресс сохранён." : accessLoadError
                ? "Сервис данных временно недоступен. Ваш пароль мог быть принят, но профиль сейчас не загрузился. Повторите попытку позже."
                : "Учетная запись не активна или еще не добавлена в PSN HUB. Обратитесь к администратору."}
           </p>
@@ -931,7 +954,7 @@ export default function Home() {
             aria-label="Разделы PSN HUB"
             className="order-3 inline-flex w-full flex-wrap rounded-lg bg-slate-100 p-1 lg:order-none lg:w-fit lg:justify-self-center"
           >
-            {tabs.map((tab) => {
+            {tabs.filter((tab) => !externalLearner || tab.id !== "calendar").map((tab) => {
               const Icon = tab.icon;
               const isActive = activeTab === tab.id;
 
@@ -1162,7 +1185,7 @@ export default function Home() {
       />
 
       <TrackModal
-        track={selectedTrack}
+        track={openCatalogTrack}
         materials={activeMaterials}
         completedMaterialIds={completedMaterialIds}
         onClose={closeTrack}
@@ -1171,16 +1194,16 @@ export default function Home() {
       />
 
       <ContentModal
-        material={selectedMaterial}
+        material={openCatalogMaterial}
         isCompleted={
-          selectedMaterial ? completedMaterialIds.has(selectedMaterial.id) : false
+          openCatalogMaterial ? completedMaterialIds.has(openCatalogMaterial.id) : false
         }
         onClose={closeMaterial}
         onComplete={completeMaterial}
         onOpenTest={openTest}
       />
 
-      {selectedTestUrl ? (
+      {selectedTestUrl && openCatalogTest ? (
         <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/60 p-0 sm:p-4">
           <div className="flex h-[100dvh] w-full max-w-6xl flex-col overflow-hidden bg-white shadow-2xl sm:h-[calc(100vh-2rem)] sm:rounded-xl">
             <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-100 px-4 py-3 sm:px-5 sm:py-4">

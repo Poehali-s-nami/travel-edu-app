@@ -11,12 +11,19 @@ service cloud.firestore {
         && request.auth.token.email == 'psnkzeducation@gmail.com';
     }
 
+    function hasCurrentAccess(profile) {
+      return profile.get('trainingRole', '') != 'EXTERNAL'
+        || (profile.get('accessExpiresAtMs', 0) is int
+          && profile.get('accessExpiresAtMs', 0) > request.time.toMillis());
+    }
+
     function isActiveUser() {
       return isAdmin()
         || (
           signedIn()
           && exists(/databases/$(database)/documents/accessUsers/$(request.auth.uid))
           && get(/databases/$(database)/documents/accessUsers/$(request.auth.uid)).data.active == true
+          && hasCurrentAccess(get(/databases/$(database)/documents/accessUsers/$(request.auth.uid)).data)
           && get(/databases/$(database)/documents/accessUsers/$(request.auth.uid)).data.archived != true
           && get(/databases/$(database)/documents/accessUsers/$(request.auth.uid)).data.get('passwordResetRequested', false) != true
           && get(/databases/$(database)/documents/accessUsers/$(request.auth.uid)).data.get('claimState', 'claimed') == 'claimed'

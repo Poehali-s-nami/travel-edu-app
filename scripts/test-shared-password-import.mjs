@@ -210,6 +210,30 @@ test("legacy profile without a CRM ID field is found by document ID", async () =
   assert.equal(state.updated.length, 1);
 });
 
+test("CRM import neither updates nor archives an external learner", async () => {
+  const external = profile("external-uid", "taken-login");
+  delete external.fields.crmId;
+  external.fields.trainingRole = { stringValue: "EXTERNAL" };
+  external.fields.source = { stringValue: "manual" };
+  const state = setup({
+    profiles: [external],
+    authUsers: [{ localId: "external-uid", email: "learner@example.invalid" }]
+  });
+  const response = await POST({ json: async () => ({
+    idToken: "admin-token",
+    temporaryPassword: "Shared123",
+    archiveMissing: true,
+    blockedCrmIdsWithoutLogin: ["external-uid"],
+    users: [user("new-crm-id", "taken-login")]
+  }) });
+  assert.equal(response.status, 200);
+  assert.equal(response.data.conflicts.length, 1);
+  assert.match(response.data.conflicts[0].reason, /внешним учеником/);
+  assert.equal(state.created.length, 0);
+  assert.equal(state.updated.length, 0);
+  assert.equal(state.commits.length, 0);
+});
+
 test("repeat import preserves an existing password and UID", async () => {
   const state = setup({
     profiles: [profile("crm-1", "first")],

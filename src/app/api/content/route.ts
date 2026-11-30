@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { canAccessContent } from "@/lib/content-access";
+import { hasCurrentAccess } from "@/lib/access-expiry";
 import { officeGroupId } from "@/lib/training-groups";
 import type { ContentAudience } from "@/types/material";
 
@@ -128,7 +129,7 @@ export async function GET(request: NextRequest) {
     const isAdmin = authUser.email?.toLowerCase() === adminEmail.toLowerCase();
     const profile = isAdmin ? null : await getDocument(token, `accessUsers/${encodeURIComponent(authUser.localId)}`);
     const access = decodeFields(profile?.fields);
-    if (!isAdmin && (!profile || access.active !== true || access.archived === true ||
+    if (!isAdmin && (!profile || access.active !== true || access.archived === true || !hasCurrentAccess(access) ||
         access.passwordResetRequested === true || (access.claimState ?? "claimed") !== "claimed")) {
       return NextResponse.json({ message: "Нет доступа." }, { status: 403 });
     }
