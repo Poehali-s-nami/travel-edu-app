@@ -3,6 +3,7 @@
 import { FormEvent, useState } from "react";
 import { addDoc, collection, doc, serverTimestamp, setDoc, updateDoc } from "firebase/firestore";
 import { Archive, FolderPlus, Search, Users } from "lucide-react";
+import { AdminListSearch, matchesAdminSearch } from "@/components/AdminListSearch";
 import { auth, db, ADMIN_EMAIL } from "@/lib/firebase";
 import { syncD1Documents } from "@/lib/d1-admin-sync";
 import { belongsToGroup, officeGroupId } from "@/lib/training-groups";
@@ -17,6 +18,7 @@ export function TrainingGroupsWorkspace({ groups, users, materials, tracks }: {
   tracks: LearningTrack[];
 }) {
   const [name, setName] = useState("");
+  const [groupSearch, setGroupSearch] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [message, setMessage] = useState("");
   const [saving, setSaving] = useState(false);
@@ -91,8 +93,9 @@ export function TrainingGroupsWorkspace({ groups, users, materials, tracks }: {
     }
   }
 
-  const ordered = [...groups].sort((a, b) => a.archived === b.archived
-    ? a.name.localeCompare(b.name, "ru") : Number(a.archived) - Number(b.archived));
+  const ordered = groups.filter((group) => matchesAdminSearch(groupSearch, group.name, group.officeId))
+    .sort((a, b) => a.archived === b.archived
+      ? a.name.localeCompare(b.name, "ru") : Number(a.archived) - Number(b.archived));
 
   return <div className="grid gap-5 lg:grid-cols-[18rem_minmax(0,1fr)]">
     <aside className="space-y-4">
@@ -107,13 +110,14 @@ export function TrainingGroupsWorkspace({ groups, users, materials, tracks }: {
         className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-left text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50">
         Сформировать группы по офисам CRM
       </button>
+      <AdminListSearch label="Поиск по группам" value={groupSearch} onChange={setGroupSearch} />
       <div className="max-h-[32rem] overflow-y-auto rounded-lg border border-slate-200 bg-white">
         {ordered.map((group) => <button key={group.id} type="button" onClick={() => setSelectedId(group.id)}
           className={`block w-full border-b border-slate-100 px-4 py-3 text-left text-sm ${selectedId === group.id ? "bg-orange-50" : "hover:bg-slate-50"}`}>
           <span className="block font-semibold text-slate-900">{group.name}{group.archived ? " · архив" : ""}</span>
           <span className="mt-1 block text-xs text-slate-500">{group.kind === "office" ? "Офис CRM" : "Ручная группа"} · {users.filter((user) => belongsToGroup(user, group)).length} участников</span>
         </button>)}
-        {!ordered.length ? <p className="p-4 text-sm text-slate-500">Групп пока нет.</p> : null}
+        {!ordered.length ? <p className="p-4 text-sm text-slate-500">{groups.length ? "Группы не найдены." : "Групп пока нет."}</p> : null}
       </div>
     </aside>
     <section className="min-w-0 rounded-lg border border-slate-200 bg-white p-4 sm:p-5">
@@ -213,9 +217,10 @@ function GroupEditor({ group, users, materials, tracks }: {
         <Archive size={16} /> {group.archived ? "Восстановить" : "В архив"}
       </button>
     </div>
+    <h3 className="text-sm font-semibold text-slate-900">Назначения в личном кабинете</h3>
     <div className="grid gap-5 xl:grid-cols-2">
-      <AssignmentList title="Обучающие треки" items={tracks.filter((item) => !item.archived)} selected={trackIds} onChange={setTrackIds} />
-      <AssignmentList title="Материалы" items={materials.filter((item) => !item.archived)} selected={materialIds} onChange={setMaterialIds} />
+      <AssignmentList title="Обучающие треки" searchLabel="Поиск по трекам" items={tracks.filter((item) => !item.archived)} selected={trackIds} onChange={setTrackIds} />
+      <AssignmentList title="Материалы" searchLabel="Поиск по материалам" items={materials.filter((item) => !item.archived)} selected={materialIds} onChange={setMaterialIds} />
     </div>
     <button type="button" onClick={() => void save()} disabled={saving || group.archived || !name.trim()}
       className="rounded-lg bg-[#ea6a00] px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50">{saving ? "Сохраняем..." : "Сохранить назначения"}</button>
@@ -247,21 +252,25 @@ function GroupEditor({ group, users, materials, tracks }: {
   </div>;
 }
 
-function AssignmentList({ title, items, selected, onChange }: {
+function AssignmentList({ title, searchLabel, items, selected, onChange }: {
   title: string;
+  searchLabel: string;
   items: Array<{ id: string; title: string }>;
   selected: string[];
   onChange: (ids: string[]) => void;
 }) {
+  const [search, setSearch] = useState("");
+  const matching = items.filter((item) => matchesAdminSearch(search, item.title));
   return <fieldset className="min-w-0">
     <legend className="text-sm font-semibold text-slate-900">{title}</legend>
+    <div className="mt-2"><AdminListSearch label={searchLabel} value={search} onChange={setSearch} /></div>
     <div className="mt-2 max-h-48 space-y-1 overflow-y-auto rounded-lg border border-slate-200 p-2">
-      {items.map((item) => <label key={item.id} className="flex cursor-pointer items-start gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-slate-50">
+      {matching.map((item) => <label key={item.id} className="flex cursor-pointer items-start gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-slate-50">
         <input type="checkbox" checked={selected.includes(item.id)} onChange={(event) => onChange(event.target.checked
           ? [...selected, item.id] : selected.filter((id) => id !== item.id))} className="mt-0.5 accent-[#ea6a00]" />
         <span className="min-w-0 break-words">{item.title}</span>
       </label>)}
-      {!items.length ? <p className="px-2 py-1 text-sm text-slate-500">Нет доступных материалов.</p> : null}
+      {!matching.length ? <p className="px-2 py-1 text-sm text-slate-500">{items.length ? "Ничего не найдено." : "Список пуст."}</p> : null}
     </div>
   </fieldset>;
 }

@@ -65,6 +65,7 @@ import { validVideoSource, videoSourceOf, type VideoSource } from "@/lib/video-r
 import { courseAccessDate, courseAccessEnd, hasCurrentAccess } from "@/lib/access-expiry";
 import { TrackPreview } from "@/components/TrackPreview";
 import { TrackMaterialPicker } from "@/components/TrackMaterialPicker";
+import { AdminListSearch, matchesAdminSearch } from "@/components/AdminListSearch";
 import { TrainingGroupsWorkspace } from "@/components/TrainingGroupsWorkspace";
 import { AUDIENCE_ROLES } from "@/lib/content-access";
 import { syncD1Documents } from "@/lib/d1-admin-sync";
@@ -2075,6 +2076,9 @@ function ManualUserCreateForm({
   onFormChange: (form: typeof initialManualUserForm) => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
 }) {
+  const [groupSearch, setGroupSearch] = useState("");
+  const activeGroups = groups.filter((group) => !group.archived);
+  const matchingGroups = activeGroups.filter((group) => matchesAdminSearch(groupSearch, group.name, group.officeId));
   return (
     <form
       onSubmit={onSubmit}
@@ -2129,14 +2133,15 @@ function ManualUserCreateForm({
         </label>
         <fieldset className="min-w-0 text-sm font-medium text-slate-700">
           <legend>Группы</legend>
+          <div className="mt-2"><AdminListSearch label="Поиск по группам" value={groupSearch} onChange={setGroupSearch} /></div>
           <div className="mt-2 max-h-40 overflow-y-auto rounded-lg border border-slate-200 p-2">
-            {groups.filter((group) => !group.archived).map((group) => <label key={group.id} className="flex items-start gap-2 rounded-md px-2 py-1.5 font-normal hover:bg-slate-50">
+            {matchingGroups.map((group) => <label key={group.id} className="flex items-start gap-2 rounded-md px-2 py-1.5 font-normal hover:bg-slate-50">
               <input type="checkbox" checked={form.groupIds.includes(group.id)} className="mt-0.5 accent-[#ea6a00]"
                 onChange={(event) => onFormChange({ ...form, groupIds: event.target.checked
                   ? [...form.groupIds, group.id] : form.groupIds.filter((id) => id !== group.id) })} />
               <span className="min-w-0 break-words">{group.name} <span className="text-xs text-slate-500">{group.kind === "office" ? "· офис CRM" : ""}</span></span>
             </label>)}
-            {!groups.some((group) => !group.archived) ? <p className="px-2 py-1.5 text-xs font-normal text-slate-500">Группы пока не созданы.</p> : null}
+            {!matchingGroups.length ? <p className="px-2 py-1.5 text-xs font-normal text-slate-500">{activeGroups.length ? "Группы не найдены." : "Группы пока не созданы."}</p> : null}
           </div>
         </fieldset>
         <TextField
@@ -3482,6 +3487,8 @@ function AudiencePicker({ audience, groups, onChange }: {
   groups: TrainingGroup[];
   onChange: (audience: ContentAudience) => void;
 }) {
+  const [groupSearch, setGroupSearch] = useState("");
+  const matchingGroups = groups.filter((group) => matchesAdminSearch(groupSearch, group.name, group.officeId));
   return <fieldset className="min-w-0 rounded-lg border border-slate-200 p-4">
     <legend className="px-1 text-sm font-semibold text-slate-800">Доступ к контенту</legend>
     <label className="block text-sm text-slate-700">Показывать
@@ -3505,13 +3512,15 @@ function AudiencePicker({ audience, groups, onChange }: {
       </div>
       {groups.length ? <div>
         <p className="text-sm font-medium text-slate-700">Группы</p>
+        <div className="mt-2"><AdminListSearch label="Поиск по группам" value={groupSearch} onChange={setGroupSearch} /></div>
         <div className="mt-2 max-h-44 space-y-2 overflow-y-auto">
-          {groups.map((group) => <label key={group.id} className="flex items-center gap-2 text-sm text-slate-700">
+          {matchingGroups.map((group) => <label key={group.id} className="flex items-center gap-2 text-sm text-slate-700">
             <input type="checkbox" checked={audience.groupIds.includes(group.id)} disabled={group.archived}
               className="accent-[#ea6a00]" onChange={(event) => onChange({ ...audience, groupIds: event.target.checked
                 ? [...audience.groupIds, group.id] : audience.groupIds.filter((id) => id !== group.id) })} />
             {group.name}{group.archived ? " · архив" : ""}
           </label>)}
+          {!matchingGroups.length ? <p className="text-sm text-slate-500">Группы не найдены.</p> : null}
         </div>
       </div> : null}
       <p className="text-xs text-slate-500">Достаточно совпадения одной роли или группы. Если ничего не выбрать, контент увидит только администратор. Трек не показывается сотруднику, если хотя бы один его материал ему недоступен; проверьте аудиторию материалов отдельно.</p>
