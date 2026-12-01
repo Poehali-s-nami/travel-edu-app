@@ -3,6 +3,8 @@ import { runScheduledSync } from "./scheduled-sync";
 import { signVideo, type VideoStorageEnv } from "./video-storage";
 import { isValidVideoSize, videoObjectKey, VIDEO_UPLOAD_SIZE_MESSAGE } from "../../../src/lib/video-reference";
 import { hasCurrentAccess } from "../../../src/lib/access-expiry";
+import { COVER_FORMAT_MESSAGE } from "../../../src/lib/cover-image";
+import { serveCover, storeCover } from "./cover-storage";
 import { audienceGroupIds, canAccessContent } from "../../../src/lib/content-access";
 import { officeGroupId } from "../../../src/lib/training-groups";
 
@@ -846,6 +848,18 @@ export default {
       }
       if (request.method === "GET" && url.pathname === "/v1/catalog") {
         return await catalog(request, env, headers);
+      }
+      if (request.method === "GET" && url.pathname.startsWith("/covers/")) {
+        return await serveCover(url.pathname, env);
+      }
+      if (request.method === "POST" && url.pathname === "/admin/cover-upload") {
+        const privateHeaders = { ...headers, "cache-control": "private, no-store" };
+        if (!await verifyAdmin(request, env)) return json({ message: "Требуется доступ администратора." }, 403, privateHeaders);
+        const result = await storeCover(request, env);
+        if (result.status === 200) return json({ url: result.url }, 200, privateHeaders);
+        return json({
+          message: result.status === 503 ? "Не удалось сохранить обложку в хранилище." : COVER_FORMAT_MESSAGE
+        }, result.status, privateHeaders);
       }
       if (request.method === "POST" && url.pathname === "/admin/video-upload") {
         return await uploadVideo(request, env, { ...headers, "cache-control": "private, no-store" });

@@ -8,8 +8,12 @@ export interface VideoStorageEnv {
   VIDEO_HETZNER_SECRET_KEY?: string;
 }
 
-export async function signVideo(
-  env: VideoStorageEnv, key: string, method: "GET" | "PUT", expiresIn: number, size?: number
+export function signVideo(env: VideoStorageEnv, key: string, method: "GET" | "PUT", expiresIn: number, size?: number) {
+  return signStorageObject(env, key, method, expiresIn, size === undefined ? undefined : { size, mime: "video/mp4" });
+}
+
+export async function signStorageObject(
+  env: VideoStorageEnv, key: string, method: "GET" | "PUT", expiresIn: number, upload?: { size: number; mime: string }
 ) {
   const { VIDEO_BUCKET: bucket, VIDEO_REGION: region, VIDEO_HETZNER_ACCESS_KEY: accessKeyId, VIDEO_HETZNER_SECRET_KEY: secretAccessKey } = env;
   if (!bucket || !/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(bucket) ||
@@ -23,7 +27,7 @@ export async function signVideo(
   const client = new AwsClient({ accessKeyId, secretAccessKey, service: "s3", region });
   const request = await client.sign(url, {
     method,
-    headers: method === "PUT" ? { "content-type": "video/mp4", "content-length": String(size) } : undefined,
+    headers: method === "PUT" && upload ? { "content-type": upload.mime, "content-length": String(upload.size) } : undefined,
     aws: { signQuery: true, allHeaders: true }
   });
   return request.url;

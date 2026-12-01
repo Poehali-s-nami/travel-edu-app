@@ -38,6 +38,50 @@ const encode = (value) => Array.isArray(value)
   : { mapValue: { fields: fields(value) } };
 const fields = (value) => Object.fromEntries(Object.entries(value).map(([key, val]) => [key, encode(val)]));
 
+test("cover upload verifies admin, image format and size; the image route cannot serve video objects", async (t) => {
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aKtcAAAAASUVORK5CYII=", "base64");
+  const stored = new Map();
+  t.mock.method(globalThis, "fetch", async (input, init) => {
+    const url = new URL(input);
+    if (url.hostname === "identitytoolkit.googleapis.com") {
+      const { idToken } = JSON.parse(init.body);
+      return Response.json({ users: [{ localId: idToken, email: idToken === "admin" ? adminEmail : "student@staging.invalid" }] });
+    }
+    assert.equal(url.hostname, "psnhub-video-fixture.fsn1.your-objectstorage.com");
+    assert.match(url.pathname, /^\/covers\/[\da-f-]{36}\.png$/);
+    assert.ok(url.searchParams.has("X-Amz-Signature"));
+    if (init?.method === "PUT") {
+      assert.equal(url.searchParams.get("X-Amz-SignedHeaders"), "content-length;content-type;host");
+      assert.equal(init.headers["content-type"], "image/png");
+      assert.deepEqual(Buffer.from(init.body), png);
+      stored.set(url.pathname, init.body);
+      return new Response(null, { status: 200 });
+    }
+    const body = stored.get(url.pathname);
+    return body ? new Response(body, { headers: { "content-type": "image/png" } }) : new Response(null, { status: 404 });
+  });
+  const upload = (body, token) => worker.fetch(new Request(origin + "/admin/cover-upload", {
+    method: "POST", body, headers: { "content-type": "application/octet-stream",
+      ...(token ? { authorization: "Bearer " + token } : {}) }
+  }), env);
+  assert.equal((await upload(png)).status, 403);
+  assert.equal((await upload(png, "student")).status, 403);
+  assert.equal((await upload("<svg xmlns='http://www.w3.org/2000/svg'></svg>", "admin")).status, 400);
+  assert.equal((await upload(new Uint8Array(5_000_001), "admin")).status, 413);
+  const accepted = await upload(png, "admin");
+  assert.equal(accepted.status, 200);
+  const { url } = await accepted.json();
+  assert.equal(new URL(url).origin, origin);
+  assert.equal(new URL(url).search, "");
+  const displayed = await worker.fetch(new Request(url), env);
+  assert.equal(displayed.status, 200);
+  assert.equal(displayed.headers.get("content-type"), "image/png");
+  assert.equal(displayed.headers.get("x-content-type-options"), "nosniff");
+  assert.deepEqual(Buffer.from(await displayed.arrayBuffer()), png);
+  assert.equal((await worker.fetch(new Request(origin + "/covers/12345678-abcd-4321-8888-123456789abc.mp4"), env)).status, 404);
+  assert.equal(stored.size, 1);
+});
+
 test("release routes limit upload and playback to authorized users", async (t) => {
   const key = "lessons/12345678-abcd-4321-8888-123456789abc.mp4";
   const material = { type: "video", url: "hetzner:" + key, audience: { mode: "restricted", groupIds: ["test-group"] } };

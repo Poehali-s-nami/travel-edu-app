@@ -180,6 +180,8 @@ test("content API returns only permitted documents and hides tracks with unavail
       "./migration-cleanup": {},
       "./scheduled-sync": {},
       "../../../src/lib/access-expiry": expiry,
+      "../../../src/lib/cover-image": load("../src/lib/cover-image.ts"),
+      "./cover-storage": {},
       "../../../src/lib/content-access": contentAccess,
       "../../../src/lib/training-groups": groups,
       "../../../src/lib/video-reference": videoReference,

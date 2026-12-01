@@ -60,6 +60,7 @@ import {
 import { loginToFirebaseEmail, normalizeLogin } from "@/lib/access";
 import { categoryKey, formatDate, normalizeCategory, uniqueSorted, videoFormat, videoFormats } from "@/lib/materials";
 import { TrackInfoEditor } from "@/components/TrackInfoEditor";
+import { CoverField } from "@/components/CoverField";
 import { VideoSourceField } from "@/components/VideoSourceField";
 import { validVideoSource, videoSourceOf, type VideoSource } from "@/lib/video-reference";
 import { courseAccessDate, courseAccessEnd, hasCurrentAccess } from "@/lib/access-expiry";
@@ -1802,6 +1803,7 @@ function MaterialCreateForm({
   const isWebinar = mode === "webinar";
   const formRef = useRef<HTMLFormElement>(null);
   const [uploading, setUploading] = useState(false);
+  const [coverUploading, setCoverUploading] = useState(false);
   const latestForm = useRef(form);
   latestForm.current = form;
   const [sourceChoice, setSourceChoice] = useState<VideoSource | null>(null);
@@ -1809,7 +1811,7 @@ function MaterialCreateForm({
   const videoSource = sourceChoice ?? videoSourceOf(form.url);
   const emptyForm = { ...initialMaterialForm, type: (isWebinar ? "video" : "file") as MaterialType, format: isWebinar ? "Вебинар" : "PDF" };
   const save = useEditorDraft(form, async () => {
-    if (uploading) return false;
+    if (uploading || coverUploading) return false;
     if (isWebinar && !validVideoSource(videoSource, form.url)) {
       setSourceError(videoSource === "file" ? "Сначала загрузите MP4." : "Введите ссылку на видео.");
       return false;
@@ -1954,12 +1956,8 @@ function MaterialCreateForm({
             </label>
           </>
         ) : null}
-        <TextField
-          label="Обложка"
-          value={form.coverUrl}
-          placeholder="https://..."
-          onChange={(value) => onFormChange({ ...form, coverUrl: value })}
-        />
+        <CoverField label="Обложка" value={form.coverUrl} onBusy={setCoverUploading}
+          onChange={(coverUrl) => onFormChange({ ...latestForm.current, coverUrl })} />
         {isWebinar ? <h3 className="text-sm font-semibold text-slate-900 md:col-span-2">Публикация</h3> : null}
         <label className="flex items-center gap-2 text-sm text-slate-700 md:col-span-2">
           <input type="checkbox" checked={form.hiddenFromLibrary} onChange={(event) => onFormChange({ ...form, hiddenFromLibrary: event.target.checked })} />
@@ -1967,7 +1965,7 @@ function MaterialCreateForm({
         </label>
         <AudiencePicker audience={form.audience} groups={groups} onChange={(audience) => onFormChange({ ...form, audience })} />
       </div>
-      <SubmitButton isSubmitting={isSubmitting || uploading} label="Добавить материал" />
+      <SubmitButton isSubmitting={isSubmitting || uploading || coverUploading} label="Добавить материал" />
     </form>
   );
 }
@@ -1998,7 +1996,11 @@ function TrackCreateForm({
   onMoveMaterial: (from: number, to: number) => void;
 }) {
   const formRef = useRef<HTMLFormElement>(null);
+  const latestForm = useRef(form);
+  latestForm.current = form;
+  const [coverUploading, setCoverUploading] = useState(false);
   const save = useEditorDraft({ form, selectedIds }, async () => {
+    if (coverUploading) return false;
     if (!formRef.current?.reportValidity()) return false;
     return onSubmit();
   }, onReset, { form: initialTrackForm, selectedIds: [] });
@@ -2019,12 +2021,8 @@ function TrackCreateForm({
             onChange={(value) => onFormChange({ ...form, title: value })}
             required
           />
-          <TextField
-            label="Обложка трека"
-            value={form.coverUrl}
-            placeholder="https://..."
-            onChange={(value) => onFormChange({ ...form, coverUrl: value })}
-          />
+          <CoverField label="Обложка трека" value={form.coverUrl} onBusy={setCoverUploading}
+            onChange={(coverUrl) => onFormChange({ ...latestForm.current, coverUrl })} />
           <TextField
             label="Ссылка на тестирование"
             value={form.testUrl}
@@ -2058,7 +2056,7 @@ function TrackCreateForm({
       <div className="mt-4">
         <TrackPreview track={{ ...form, id: "preview", materialIds: selectedIds, tags: splitList(form.tags), createdAt: new Date() }} materials={materials} />
       </div>
-      <SubmitButton isSubmitting={isSubmitting} label="Добавить трек" />
+      <SubmitButton isSubmitting={isSubmitting || coverUploading} label="Добавить трек" />
     </form>
   );
 }
@@ -3265,6 +3263,7 @@ function MaterialEditor({
   const [tags, setTags] = useState((material.tags ?? []).join(", "));
   const [category, setCategory] = useState(material.category.join(", "));
   const [coverUrl, setCoverUrl] = useState(material.coverUrl ?? "");
+  const [coverUploading, setCoverUploading] = useState(false);
   const [url, setUrl] = useState(material.url);
   const [sourceChoice, setSourceChoice] = useState<VideoSource | null>(null);
   const [sourceError, setSourceError] = useState("");
@@ -3285,6 +3284,7 @@ function MaterialEditor({
     category: material.tab === "webinars" ? splitCategories(category, allTopicOptions) : splitList(category), tags: splitList(tags),
     ...(material.tab === "webinars" ? { author: { name: speakerName, company: speakerCompany }, trendingStamp: trendingStamp || null } : {}) };
   const save = useEditorDraft(payload, async () => {
+    if (coverUploading) return false;
     if (uploading) { setSourceError("Дождитесь завершения загрузки."); return false; }
     if (material.type === "video" && (sourceChoice !== null || url !== material.url) && !validVideoSource(videoSource, url)) {
       setSourceError(videoSource === "file" ? "Сначала загрузите MP4." : "Введите ссылку на видео.");
@@ -3338,7 +3338,7 @@ function MaterialEditor({
           value={testUrl}
           onChange={setTestUrl}
         />
-        <TextField label="Обложка" value={coverUrl} onChange={setCoverUrl} />
+        <CoverField label="Обложка" value={coverUrl} onChange={setCoverUrl} onBusy={setCoverUploading} />
         {material.tab === "webinars" ? <CategoryPicker value={category} options={allTopicOptions}
           onChange={setCategory} onAdd={onAddCategory} /> : <TextField label="Темы" value={category} onChange={setCategory} />}
         <TextField label="Теги" value={tags} onChange={setTags} />
@@ -3385,6 +3385,7 @@ function MaterialEditor({
       </div>
       <EditorActions
         archived={Boolean(material.archived)}
+        saveDisabled={coverUploading}
         onSave={() => void save()}
         onArchive={() => navigate(() => void onUpdate(material.id, { archived: !material.archived }))}
         onDelete={() => navigate(() => void onDelete(material.id))}
@@ -3410,13 +3411,14 @@ function TrackEditor({
   const [description, setDescription] = useState(track.description);
   const [tags, setTags] = useState((track.tags ?? []).join(", "));
   const [coverUrl, setCoverUrl] = useState(track.coverUrl ?? "");
+  const [coverUploading, setCoverUploading] = useState(false);
   const [testUrl, setTestUrl] = useState(track.testUrl ?? "");
   const [selectedIds, setSelectedIds] = useState(track.materialIds);
   const [audience, setAudience] = useState<ContentAudience>(track.audience ?? { mode: "everyone", roles: [], groupIds: [] });
   const [infoBlocks, setInfoBlocks] = useState(track.infoBlocks ?? []);
   const navigate = useEditorNavigation();
   const payload = { title, description, coverUrl, testUrl, tags: splitList(tags), materialIds: selectedIds, infoBlocks, audience };
-  const save = useEditorDraft(payload, () => onUpdate(track.id, payload), () => {
+  const save = useEditorDraft(payload, () => coverUploading ? Promise.resolve(false) : onUpdate(track.id, payload), () => {
     setTitle(track.title); setDescription(track.description); setCoverUrl(track.coverUrl ?? "");
     setTestUrl(track.testUrl ?? ""); setTags((track.tags ?? []).join(", "));
     setSelectedIds(track.materialIds); setInfoBlocks(track.infoBlocks ?? []);
@@ -3445,7 +3447,7 @@ function TrackEditor({
       <EditorTitle id={track.id} archived={Boolean(track.archived)} />
       <div className="grid gap-4 md:grid-cols-2">
         <TextField label="Название" value={title} onChange={setTitle} />
-        <TextField label="Обложка" value={coverUrl} onChange={setCoverUrl} />
+        <CoverField label="Обложка трека" value={coverUrl} onChange={setCoverUrl} onBusy={setCoverUploading} />
         <TextField
           label="Ссылка на тестирование"
           value={testUrl}
@@ -3473,6 +3475,7 @@ function TrackEditor({
       <TrackPreview track={{ ...track, ...payload }} materials={materials} />
       <EditorActions
         archived={Boolean(track.archived)}
+        saveDisabled={coverUploading}
         onSave={() => void save()}
         onArchive={() => navigate(() => void onUpdate(track.id, { archived: !track.archived }))}
         onDelete={() => navigate(() => void onDelete(track.id))}
@@ -3571,18 +3574,20 @@ function EditorTitle({ id, archived }: { id: string; archived: boolean }) {
 
 function EditorActions({
   archived,
+  saveDisabled,
   onSave,
   onArchive,
   onDelete
 }: {
   archived: boolean;
+  saveDisabled?: boolean;
   onSave: () => void;
   onArchive: () => void;
   onDelete: () => void;
 }) {
   return (
     <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-4">
-      <ActionButton icon={<Save size={15} />} label="Сохранить" onClick={onSave} />
+      <ActionButton icon={<Save size={15} />} label="Сохранить" onClick={onSave} disabled={saveDisabled} />
       <ActionButton
         icon={archived ? <RotateCcw size={15} /> : <Archive size={15} />}
         label={archived ? "Вернуть" : "В архив"}
@@ -3648,18 +3653,21 @@ function ActionButton({
   icon,
   label,
   onClick,
-  danger
+  danger,
+  disabled
 }: {
   icon: ReactNode;
   label: string;
   onClick: () => void;
   danger?: boolean;
+  disabled?: boolean;
 }) {
   return (
     <button
       type="button"
+      disabled={disabled}
       onClick={onClick}
-      className={`inline-flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition ${
+      className={`inline-flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition disabled:opacity-50 ${
         danger
           ? "bg-red-50 text-red-700 hover:bg-red-100"
           : "bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50"

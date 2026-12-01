@@ -10,6 +10,7 @@ import {
   UserRound
 } from "lucide-react";
 import Image from "next/image";
+import { isStoredCoverUrl } from "@/lib/cover-image";
 import type { Material } from "@/types/material";
 import { videoFormat } from "@/lib/materials";
 
@@ -41,6 +42,7 @@ export function MaterialCard({
         {material.coverUrl ? (
           <Image
             src={material.coverUrl}
+            unoptimized={isStoredCoverUrl(material.coverUrl)}
             alt={material.title}
             fill
             sizes="(min-width: 1024px) 33vw, 100vw"

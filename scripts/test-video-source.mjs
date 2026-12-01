@@ -20,6 +20,11 @@ function load(path, dependencies = {}) {
 }
 
 const reference = load("../src/lib/video-reference.ts");
+const { CoverField } = load("../src/components/CoverField.tsx", {
+  "next/image": { default: () => null },
+  "@/lib/cover-image": load("../src/lib/cover-image.ts"),
+  "@/lib/video-client": {},
+});
 const { VideoSourceField } = load("../src/components/VideoSourceField.tsx", {
   "@/lib/video-reference": reference,
   "@/components/VideoUpload": { VideoUpload: () => createElement("input", { type: "file" }) }
@@ -47,6 +52,16 @@ test("only the active source is rendered; file upload is gated by the pilot flag
     if (prior === undefined) delete process.env.NEXT_PUBLIC_VIDEO_PILOT;
     else process.env.NEXT_PUBLIC_VIDEO_PILOT = prior;
   }
+});
+
+test("cover field retains existing URL and provides file selection", () => {
+  const markup = renderToStaticMarkup(createElement(CoverField, {
+    label: "Обложка", value: "https://example.invalid/existing.jpg", onChange() {}, onBusy() {}
+  }));
+  assert.match(markup, /value="https:\/\/example\.invalid\/existing\.jpg"/);
+  assert.match(markup, /Загрузить обложку/);
+  assert.match(markup, /type="file"/);
+  assert.match(markup, /accept="[^"]*image\/webp/);
 });
 
 test("an empty or mismatched source cannot be saved as the newly chosen source", () => {

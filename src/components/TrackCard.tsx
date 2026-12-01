@@ -2,6 +2,7 @@
 
 import { CheckCircle2, FolderOpen, ListOrdered } from "lucide-react";
 import Image from "next/image";
+import { isStoredCoverUrl } from "@/lib/cover-image";
 import type { LearningTrack } from "@/types/material";
 
 type TrackCardProps = {
@@ -29,6 +30,7 @@ export function TrackCard({
         {track.coverUrl ? (
           <Image
             src={track.coverUrl}
+            unoptimized={isStoredCoverUrl(track.coverUrl)}
             alt={track.title}
             fill
             sizes="(min-width: 1024px) 33vw, 100vw"
