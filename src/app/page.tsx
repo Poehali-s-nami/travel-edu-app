@@ -91,9 +91,9 @@ const emptyFilters: FilterState = {
 
 const tabs: Array<{ id: AppTab; label: string; icon: typeof GraduationCap }> =
   [
+    { id: "tracks", label: "Обучающий трек", icon: FolderOpen },
     { id: "webinars", label: "Видеотека", icon: GraduationCap },
     { id: "knowledge", label: "База знаний", icon: BookOpen },
-    { id: "tracks", label: "Обучающий трек", icon: FolderOpen },
     { id: "calendar", label: "Календарь", icon: CalendarDays }
   ];
 
@@ -128,7 +128,7 @@ export default function Home() {
   const [materials, setMaterials] = useState<Material[]>(demoMaterials);
   const [tracks, setTracks] = useState<LearningTrack[]>(demoTracks);
   const [confirmedCatalogScope, setConfirmedCatalogScope] = useState<string | null>(null);
-  const [selectedTab, setActiveTab] = useState<AppTab>("webinars");
+  const [selectedTab, setActiveTab] = useState<AppTab>("tracks");
   const [filters, setFilters] = useState<FilterState>(emptyFilters);
   const [selectedMaterial, setSelectedMaterial] = useState<Material | null>(
     null
