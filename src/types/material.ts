@@ -3,7 +3,7 @@ export type ContentTab = "webinars" | "knowledge" | "tracks";
 export type TrendingStamp = "Must read" | "Полезно знать" | "Горячий выпуск";
 
 export type ContentAudience = {
-  mode: "everyone" | "restricted";
+  mode: "everyone" | "restricted" | "staff_and_groups";
   roles: Array<"HEAD" | "MANAGER" | "EMPLOYEE" | "PARTNER" | "EXTERNAL">;
   groupIds: string[];
 };

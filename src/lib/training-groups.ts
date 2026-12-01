@@ -1,5 +1,5 @@
-import type { AccessUser } from "@/types/access-user";
-import type { TrainingGroup } from "@/types/training-group";
+import type { AccessUser } from "../types/access-user";
+import type { TrainingGroup } from "../types/training-group";
 
 export function officeGroupId(officeId: string) {
   const bytes = new TextEncoder().encode(officeId.trim());

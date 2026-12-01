@@ -22,7 +22,8 @@ const groups = load("../src/lib/training-groups.ts");
 const expiry = load("../src/lib/access-expiry.ts");
 const videoReference = load("../src/lib/video-reference.ts");
 const { currentCatalogItem } = load("../src/lib/current-catalog-item.ts");
-const { canAccessContent } = load("../src/lib/content-access.ts", { "@/lib/training-groups": groups });
+const contentAccess = load("../src/lib/content-access.ts", { "./training-groups": groups });
+const { audienceGroupIds, canAccessContent } = contentAccess;
 const heads = { mode: "restricted", roles: ["HEAD"], groupIds: [] };
 
 test("an open lesson or track requires a confirmed catalog and the current record", () => {
@@ -79,10 +80,22 @@ test("external learners need explicit role or group access", () => {
   assert.equal(canAccessContent({ mode: "restricted", groupIds: ["premium"] }, learner, new Set(["premium"])), false);
 });
 
+test("staff and selected groups preserves employee visibility and rejects other externals", () => {
+  const audience = { mode: "staff_and_groups", roles: ["EXTERNAL"], groupIds: ["pilot"] };
+  const active = new Set(["pilot"]);
+  const member = { trainingRole: "EXTERNAL", groupIds: ["pilot"] };
+  assert.equal(canAccessContent(audience, { trainingRole: "MANUAL_REVIEW" }, new Set()), true);
+  assert.equal(canAccessContent(audience, member, active), true);
+  assert.equal(canAccessContent(audience, { trainingRole: "EXTERNAL", groupIds: ["other"] }, active), false);
+  assert.equal(canAccessContent(audience, member, new Set()), false);
+  assert.equal(canAccessContent({ ...audience, mode: "everyone" }, member, active), false);
+  assert.deepEqual(audienceGroupIds({ ...audience, mode: "everyone" }), []);
+});
+
 test("content API returns only permitted documents and hides tracks with unavailable lessons", async () => {
   const route = load("../src/app/api/content/route.ts", {
     "next/server": { NextResponse: { json: (data, options = {}) => ({ data, status: options.status ?? 200 }) } },
-    "@/lib/content-access": { canAccessContent },
+    "@/lib/content-access": contentAccess,
     "@/lib/access-expiry": expiry,
     "@/lib/training-groups": groups
   });
@@ -104,6 +117,7 @@ test("content API returns only permitted documents and hides tracks with unavail
   let accessExpiresAtMs = 0;
   let catalogReads = 0;
   let groupArchived = false;
+  let groupIds = ["pilot"];
   let authEmail = "user@example.com";
   const mediaKey = "lessons/12345678-abcd-4321-8888-123456789abc.mp4";
 
@@ -117,13 +131,13 @@ test("content API returns only permitted documents and hides tracks with unavail
       if (url.includes("accounts:lookup")) return response({ users: [{ localId: "uid-1", email: authEmail }] });
       if (url.includes("oauth2.googleapis.com/token")) return response({ access_token: "service-token" });
       if (url.endsWith("/accessUsers/uid-1")) return response(document("accessUsers", "uid-1", {
-        active: true, archived: false, claimState: "claimed", trainingRole: role, groupIds: ["pilot"], accessExpiresAtMs
+        active: true, archived: false, claimState: "claimed", trainingRole: role, groupIds, accessExpiresAtMs
       }));
       if (url.endsWith("/catalogMeta/current")) return response(document("catalogMeta", "current", { revision }));
       if (url.includes("/materials?")) { catalogReads += 1; return response({ documents: [
         document("materials", "public", { title: "Public", archived: false }),
         document("materials", "head", { title: "Head", archived: false, audience: { mode: "restricted", roles: ["HEAD"], groupIds: [] } }),
-        document("materials", "pilot", { title: "Pilot", archived: false, audience: { mode: "restricted", roles: [], groupIds: ["pilot"] } })
+        document("materials", "pilot", { title: "Pilot", archived: false, audience: { mode: "staff_and_groups", roles: [], groupIds: ["pilot"] } })
       ] }); }
       if (url.includes("/tracks?")) { catalogReads += 1; return response({ documents: [
         document("tracks", "head-track", { title: "Head track", archived: false, materialIds: ["head"], audience: { mode: "restricted", roles: ["HEAD"], groupIds: [] } }),
@@ -132,7 +146,7 @@ test("content API returns only permitted documents and hides tracks with unavail
         document("tracks", "paid-track", { archived: false, materialIds: ["pilot"], audience: { mode: "restricted", roles: ["EXTERNAL"], groupIds: [] } })
       ] }); }
       if (url.endsWith("/materials/video")) return response(document("materials", "video", {
-        type: "video", url: `hetzner:${mediaKey}`, audience: { mode: "restricted", groupIds: ["pilot"] }
+        type: "video", url: `hetzner:${mediaKey}`, audience: { mode: "staff_and_groups", groupIds: ["pilot"] }
       }));
       if (url.endsWith("/trainingGroups/pilot")) return response(document("trainingGroups", "pilot", { archived: groupArchived }));
       throw new Error(`Unexpected request: ${url}`);
@@ -166,13 +180,15 @@ test("content API returns only permitted documents and hides tracks with unavail
       "./migration-cleanup": {},
       "./scheduled-sync": {},
       "../../../src/lib/access-expiry": expiry,
+      "../../../src/lib/content-access": contentAccess,
+      "../../../src/lib/training-groups": groups,
       "../../../src/lib/video-reference": videoReference,
       "./video-storage": { signVideo: (_env, key, method, duration, size) => {
         signed.push({ key, method, duration, size });
         return "https://storage.example/signed";
       } }
     }).default;
-    const groupAudience = { mode: "restricted", groupIds: ["pilot"] };
+    const groupAudience = { mode: "staff_and_groups", groupIds: ["pilot"] };
     const row = (id, data) => ({ id, data_json: JSON.stringify(data) });
     const workerEnv = {
       ADMIN_EMAIL: "admin@example.com",
@@ -181,7 +197,7 @@ test("content API returns only permitted documents and hides tracks with unavail
       FIREBASE_API_KEY: "test",
       FIREBASE_SERVICE_ACCOUNT_JSON: process.env.FIREBASE_SERVICE_ACCOUNT_JSON,
       DB: { prepare: (sql) => ({ all: async () => ({ results:
-        sql.includes("training_groups") ? [{ id: "pilot", archived: 0 }] :
+        sql.includes("training_groups") ? [{ id: "pilot", archived: Number(groupArchived) }] :
         sql.includes("FROM tracks") ? [
           row("group-track", { audience: groupAudience, materialIds: ["pilot"] }),
           row("missing-lesson", { audience: groupAudience, materialIds: ["public"] }),
@@ -202,7 +218,14 @@ test("content API returns only permitted documents and hides tracks with unavail
     assert.equal(signed[0].key, mediaKey);
     assert.equal(signed[0].method, "GET");
     assert.ok(signed[0].duration > 0 && signed[0].duration <= 60);
+    groupIds = ["other"];
+    assert.deepEqual((await query()).data.materials, []);
+    assert.deepEqual((await (await workerRequest("catalog")).json()).tracks, []);
+    assert.equal((await playback()).status, 403);
+    groupIds = ["pilot"];
     groupArchived = true;
+    assert.deepEqual((await query()).data.tracks, []);
+    assert.deepEqual((await (await workerRequest("catalog")).json()).tracks, []);
     assert.equal((await playback()).status, 403);
     groupArchived = false;
     accessExpiresAtMs = Date.now();

@@ -3492,14 +3492,22 @@ function AudiencePicker({ audience, groups, onChange }: {
   return <fieldset className="min-w-0 rounded-lg border border-slate-200 p-4">
     <legend className="px-1 text-sm font-semibold text-slate-800">Доступ к контенту</legend>
     <label className="block text-sm text-slate-700">Показывать
-      <select value={audience.mode} onChange={(event) => onChange({ ...audience, mode: event.target.value as ContentAudience["mode"] })}
+      <select value={audience.mode} onChange={(event) => {
+        const mode = event.target.value as ContentAudience["mode"];
+        onChange({
+          mode,
+          roles: mode === "restricted" && audience.mode === "restricted" ? audience.roles : [],
+          groupIds: mode === "everyone" || audience.mode === "everyone" ? [] : audience.groupIds
+        });
+      }}
         className="mt-2 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-slate-900">
         <option value="everyone">Всем сотрудникам (без внешних)</option>
+        <option value="staff_and_groups">Всем сотрудникам + выбранным группам</option>
         <option value="restricted">Выбранным ролям или группам</option>
       </select>
     </label>
-    {audience.mode === "restricted" ? <div className="mt-4 space-y-4">
-      <div>
+    {audience.mode !== "everyone" ? <div className="mt-4 space-y-4">
+      {audience.mode === "restricted" ? <div>
         <p className="text-sm font-medium text-slate-700">Роли</p>
         <div className="mt-2 flex flex-wrap gap-x-4 gap-y-2">
           {AUDIENCE_ROLES.map((role) => <label key={role} className="inline-flex items-center gap-2 text-sm text-slate-700">
@@ -3509,7 +3517,7 @@ function AudiencePicker({ audience, groups, onChange }: {
             {TRAINING_ROLE_LABELS[role]}
           </label>)}
         </div>
-      </div>
+      </div> : null}
       {groups.length ? <div>
         <p className="text-sm font-medium text-slate-700">Группы</p>
         <div className="mt-2"><AdminListSearch label="Поиск по группам" value={groupSearch} onChange={setGroupSearch} /></div>
@@ -3523,7 +3531,8 @@ function AudiencePicker({ audience, groups, onChange }: {
           {!matchingGroups.length ? <p className="text-sm text-slate-500">Группы не найдены.</p> : null}
         </div>
       </div> : null}
-      <p className="text-xs text-slate-500">Достаточно совпадения одной роли или группы. Если ничего не выбрать, контент увидит только администратор. Трек не показывается сотруднику, если хотя бы один его материал ему недоступен; проверьте аудиторию материалов отдельно.</p>
+      {audience.mode === "restricted" ? <p className="text-xs text-slate-500">Достаточно совпадения одной роли или группы. Если ничего не выбрать, контент увидит только администратор.</p> : null}
+      <p className="text-xs text-slate-500">Трек не показывается ученику, если хотя бы один его материал ему недоступен.</p>
     </div> : null}
   </fieldset>;
 }

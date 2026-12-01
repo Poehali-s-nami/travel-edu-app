@@ -1,8 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { canAccessContent } from "@/lib/content-access";
+import { audienceGroupIds, canAccessContent } from "@/lib/content-access";
 import { hasCurrentAccess } from "@/lib/access-expiry";
 import { officeGroupId } from "@/lib/training-groups";
-import type { ContentAudience } from "@/types/material";
 
 export const runtime = "edge";
 
@@ -137,10 +136,7 @@ export async function GET(request: NextRequest) {
     const catalogMeta = await getDocument(token, "catalogMeta/current");
     const revision = catalogMeta?.fields?.revision?.stringValue ?? "legacy";
     const { materials: allMaterials, tracks: allTracks } = await loadCatalog(token, revision);
-    const restrictedGroupIds = new Set([...allMaterials, ...allTracks].flatMap((item) => {
-      const audience = item.audience as ContentAudience | undefined;
-      return audience?.mode === "restricted" ? strings(audience.groupIds) : [];
-    }));
+    const restrictedGroupIds = new Set([...allMaterials, ...allTracks].flatMap((item) => audienceGroupIds(item.audience)));
     const user = { trainingRole: String(access.trainingRole ?? ""), groupIds: strings(access.groupIds), officeIds: strings(access.officeIds) };
     const candidateGroups = [...new Set([...user.groupIds, ...user.officeIds.map(officeGroupId)])]
       .filter((id) => restrictedGroupIds.has(id));
@@ -148,7 +144,7 @@ export async function GET(request: NextRequest) {
     const activeGroupIds = new Set(candidateGroups.filter((id, index) =>
       groupDocuments[index] && decodeFields(groupDocuments[index]?.fields).archived !== true));
     const visible = (item: Record<string, unknown>) => isAdmin ||
-      (item.archived !== true && canAccessContent(item.audience as ContentAudience | undefined, user, activeGroupIds));
+      (item.archived !== true && canAccessContent(item.audience, user, activeGroupIds));
     const materials = allMaterials.filter(visible);
     const materialIds = new Set(materials.map((item) => item.id));
     const tracks = allTracks.filter((track) => visible(track) &&

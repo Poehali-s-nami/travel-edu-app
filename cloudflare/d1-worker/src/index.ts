@@ -3,6 +3,8 @@ import { runScheduledSync } from "./scheduled-sync";
 import { signVideo, type VideoStorageEnv } from "./video-storage";
 import { isValidVideoSize, videoObjectKey, VIDEO_UPLOAD_SIZE_MESSAGE } from "../../../src/lib/video-reference";
 import { hasCurrentAccess } from "../../../src/lib/access-expiry";
+import { audienceGroupIds, canAccessContent } from "../../../src/lib/content-access";
+import { officeGroupId } from "../../../src/lib/training-groups";
 
 interface Env extends VideoStorageEnv {
   DB: D1Database;
@@ -107,26 +109,6 @@ function list(value: unknown) {
 
 function stringList(value: unknown) {
   return list(value).filter((item): item is string => typeof item === "string");
-}
-
-function officeGroupId(officeId: string) {
-  const bytes = new TextEncoder().encode(officeId.trim());
-  return `office_${Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
-}
-
-function canAccessContent(
-  audience: unknown,
-  user: { trainingRole: string; groupIds: string[]; officeIds: string[] },
-  activeGroupIds: ReadonlySet<string>
-) {
-  if (!audience) return user.trainingRole !== "EXTERNAL";
-  if (typeof audience !== "object") return false;
-  const value = audience as { mode?: unknown; roles?: unknown; groupIds?: unknown };
-  if (value.mode === "everyone") return user.trainingRole !== "EXTERNAL";
-  if (value.mode !== "restricted") return false;
-  if (stringList(value.roles).includes(user.trainingRole)) return true;
-  const memberships = new Set([...user.groupIds, ...user.officeIds.map(officeGroupId)]);
-  return stringList(value.groupIds).some((id) => activeGroupIds.has(id) && memberships.has(id));
 }
 
 function documentId(document: FirestoreDocument) {
@@ -777,11 +759,11 @@ async function playbackVideo(request: Request, env: Env, headers: HeadersInit) {
       officeIds: stringList(profile?.officeIds),
       groupIds: stringList(profile?.groupIds)
     };
-    const audience = material.audience as { mode?: unknown; groupIds?: unknown } | undefined;
+    const audience = material.audience;
     const groups = new Set<string>();
-    if (!canAccessContent(audience, user, groups) && audience?.mode === "restricted") {
+    if (!canAccessContent(audience, user, groups)) {
       const memberships = new Set([...user.groupIds, ...user.officeIds.map(officeGroupId)]);
-      const matches = [...new Set(stringList(audience.groupIds))]
+      const matches = [...new Set(audienceGroupIds(audience))]
         .filter((groupId) => memberships.has(groupId) && !groupId.includes("/") && groupId !== "." && groupId !== "..");
       await Promise.all(matches.map(async (groupId) => {
         const group = await readFirestoreDocument(env, token, "trainingGroups", groupId);

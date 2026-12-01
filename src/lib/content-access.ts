@@ -1,24 +1,34 @@
-import { officeGroupId } from "@/lib/training-groups";
-import type { ContentAudience } from "@/types/material";
+import { officeGroupId } from "./training-groups";
 
 export const AUDIENCE_ROLES = ["HEAD", "MANAGER", "EMPLOYEE", "PARTNER", "EXTERNAL"] as const;
 
+function readAudience(value: unknown) {
+  return value && typeof value === "object" ? value as { mode?: unknown; roles?: unknown; groupIds?: unknown } : null;
+}
+
+export function audienceGroupIds(value: unknown): string[] {
+  const audience = readAudience(value);
+  if ((audience?.mode !== "restricted" && audience?.mode !== "staff_and_groups") ||
+      !Array.isArray(audience.groupIds)) return [];
+  return audience.groupIds.filter((id): id is string => typeof id === "string");
+}
+
 export function canAccessContent(
-  audience: ContentAudience | undefined,
+  value: unknown,
   user: { trainingRole?: string; groupIds?: string[]; officeIds?: string[] },
   activeGroupIds: ReadonlySet<string>
 ) {
-  if (!audience) return user.trainingRole !== "EXTERNAL";
-  if (audience.mode !== "everyone" && audience.mode !== "restricted") return false;
-  if (audience.mode === "everyone") return user.trainingRole !== "EXTERNAL";
-
-  const roles = Array.isArray(audience.roles) ? audience.roles : [];
-  const groups = Array.isArray(audience.groupIds) ? audience.groupIds : [];
-  if (roles.includes(user.trainingRole as typeof roles[number])) return true;
+  const isStaff = user.trainingRole !== "EXTERNAL";
+  const audience = readAudience(value);
+  if (!value || audience?.mode === "everyone") return isStaff;
+  if (audience?.mode === "staff_and_groups" && isStaff) return true;
+  if (audience?.mode !== "restricted" && audience?.mode !== "staff_and_groups") return false;
+  if (audience.mode === "restricted" && user.trainingRole &&
+      Array.isArray(audience.roles) && audience.roles.includes(user.trainingRole)) return true;
 
   const memberships = new Set([
     ...(user.groupIds ?? []),
     ...(user.officeIds ?? []).map(officeGroupId)
   ]);
-  return groups.some((id) => activeGroupIds.has(id) && memberships.has(id));
+  return audienceGroupIds(audience).some((id) => activeGroupIds.has(id) && memberships.has(id));
 }
