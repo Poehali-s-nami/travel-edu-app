@@ -282,6 +282,7 @@ export default function Home() {
           groupIds: Array.isArray(data.groupIds) ? data.groupIds : [],
           trainingRole: data.trainingRole,
           accessExpiresAtMs: data.accessExpiresAtMs,
+          crmStudent: data.crmStudent === true,
           email: data.email ?? "",
           phone: data.phone ?? "",
           role: data.role ?? "user",

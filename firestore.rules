@@ -13,6 +13,7 @@ service cloud.firestore {
 
     function hasCurrentAccess(profile) {
       return profile.get('trainingRole', '') != 'EXTERNAL'
+        || (profile.get('crmStudent', false) == true && profile.get('accessExpiresAtMs', null) == null)
         || (profile.get('accessExpiresAtMs', 0) is int
           && profile.get('accessExpiresAtMs', 0) > request.time.toMillis());
     }

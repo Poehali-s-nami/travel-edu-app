@@ -132,6 +132,9 @@ export async function POST(request: NextRequest) {
     const crmTypes = (record.fields?.crmUserTypes?.arrayValue?.values ?? [])
       .map((value) => value.stringValue)
       .filter((value): value is string => typeof value === "string");
+    if (classifyTrainingRole(crmTypes).role === "EXTERNAL") {
+      return json({ message: "Роль студента определяется импортом CRM." }, 409);
+    }
     if (body.role === "auto" && !crmTypes.length) {
       return json({ message: "Для этого сотрудника ещё не загружен тип пользователя из CRM." }, 409);
     }

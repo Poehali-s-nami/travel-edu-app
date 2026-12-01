@@ -774,7 +774,8 @@ async function playbackVideo(request: Request, env: Env, headers: HeadersInit) {
   }
 
   const remaining = profile?.trainingRole === "EXTERNAL"
-    ? Math.floor((Number(profile.accessExpiresAtMs) - Date.now()) / 1000)
+    && typeof profile.accessExpiresAtMs === "number"
+    ? Math.floor((profile.accessExpiresAtMs - Date.now()) / 1000)
     : 900;
   const expiresIn = Math.min(900, remaining);
   if (expiresIn < 1) return denied();

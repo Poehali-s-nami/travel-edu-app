@@ -28,7 +28,7 @@ export function canAccessContent(
 
   const memberships = new Set([
     ...(user.groupIds ?? []),
-    ...(user.officeIds ?? []).map(officeGroupId)
+    ...(isStaff ? (user.officeIds ?? []).map(officeGroupId) : [])
   ]);
   return audienceGroupIds(audience).some((id) => activeGroupIds.has(id) && memberships.has(id));
 }

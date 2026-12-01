@@ -17,6 +17,7 @@ import {
   collection,
   doc,
   getDoc,
+  getDocs,
   limit,
   onSnapshot,
   orderBy,
@@ -25,6 +26,7 @@ import {
   setDoc,
   Timestamp,
   updateDoc,
+  where,
   writeBatch,
   type Firestore,
   type WriteBatch
@@ -571,7 +573,8 @@ function AdminWorkspace({
 
               return {
                 id: userDoc.id,
-                crmId: data.trainingRole === "EXTERNAL" ? undefined : data.crmId ?? userDoc.id,
+                crmId: data.trainingRole === "EXTERNAL" ? data.crmId || undefined : data.crmId ?? userDoc.id,
+                crmStudent: data.crmStudent === true,
                 accessExpiresAtMs: data.accessExpiresAtMs,
                 login: data.login ?? "",
                 normalizedLogin: data.normalizedLogin ?? "",
@@ -1058,19 +1061,25 @@ function AdminWorkspace({
     const external = manualUserForm.trainingRole === "EXTERNAL";
     const expiresAt = courseAccessEnd(manualUserForm.accessUntil);
     const crmId = manualUserForm.crmId.trim();
+    const crmStudent = external && Boolean(crmId);
     const login = manualUserForm.login.trim() || manualUserForm.displayName.trim();
     const displayName = manualUserForm.displayName.trim() || login;
     const accessCode = manualUserForm.accessCode.trim();
 
     if ((!external && !crmId) || !login || !manualUserForm.trainingRole || !PERSONAL_PASSWORD_PATTERN.test(accessCode)) {
       setMessage(
-        "Заполните CRM ID, логин/ФИО, учебную роль и первоначальный пароль: минимум 6 символов, буква и цифра."
+        external ? "Проверьте логин и первоначальный пароль: минимум 6 символов, буква и цифра."
+          : "Заполните CRM ID, логин/ФИО, учебную роль и первоначальный пароль: минимум 6 символов, буква и цифра."
       );
       return;
     }
     if (external && (!manualUserForm.login.trim() || !manualUserForm.displayName.trim() ||
-        !manualUserForm.email.trim() || !(expiresAt > Date.now()))) {
-      setMessage("Для внешнего ученика заполните логин, имя, почту и действующий срок доступа.");
+        !manualUserForm.email.trim() || ((!crmStudent || manualUserForm.accessUntil) && !(expiresAt > Date.now())))) {
+      setMessage("Для внешнего ученика заполните логин и контактные данные. Без CRM ID укажите действующий срок доступа.");
+      return;
+    }
+    if (crmStudent && /^0+$/.test(crmId)) {
+      setMessage("Укажите настоящий CRM ID студента или оставьте поле пустым.");
       return;
     }
     if (manualUserForm.groupIds.some((id) => !trainingGroups.some((group) => group.id === id && !group.archived))) {
@@ -1083,6 +1092,13 @@ function AdminWorkspace({
     setMessage("");
 
     try {
+      if (crmStudent) {
+        const linked = await getDocs(query(collection(db, "accessUsers"), where("crmId", "==", crmId), limit(1)));
+        if (!linked.empty) {
+          setMessage("Этот CRM ID уже связан с аккаунтом. Откройте существующую карточку пользователя.");
+          return;
+        }
+      }
       const authEmail = await loginToFirebaseEmail(login);
       const credential = await createUserWithEmailAndPassword(
         temporary.auth,
@@ -1097,7 +1113,8 @@ function AdminWorkspace({
       await setDoc(
         doc(db, "accessUsers", credential.user.uid),
         {
-          ...(external ? { accessExpiresAtMs: expiresAt } : { crmId }),
+          ...(crmId ? { crmId } : {}),
+          ...(external ? { crmStudent, accessExpiresAtMs: Number.isFinite(expiresAt) ? expiresAt : null } : {}),
           login,
           normalizedLogin: normalizeLogin(login),
           displayName,
@@ -2089,18 +2106,18 @@ function ManualUserCreateForm({
           Добавить пользователя вручную
         </h3>
         <p className="max-w-3xl text-sm leading-6 text-slate-500">
-          Для сотрудника укажите CRM ID, для ученика выберите роль «Внешний».
+          Для ученика выберите роль «Внешний».
         </p>
       </div>
 
       <div className="mt-5 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-        {form.trainingRole !== "EXTERNAL" && <TextField
-          label="CRM ID пользователя"
+        <TextField
+          label={form.trainingRole === "EXTERNAL" ? "CRM ID студента (если есть)" : "CRM ID пользователя"}
           value={form.crmId}
           placeholder="Из карточки сотрудника, не ID офиса"
           onChange={(value) => onFormChange({ ...form, crmId: value })}
-          required
-        />}
+          required={form.trainingRole !== "EXTERNAL"}
+        />
         <TextField
           label="Логин или ФИО для входа"
           value={form.login}
@@ -2152,7 +2169,7 @@ function ManualUserCreateForm({
           required={form.trainingRole === "EXTERNAL"}
         />
         {form.trainingRole === "EXTERNAL" ? <TextField label="Доступ до (включительно, Казахстан)"
-          type="date" value={form.accessUntil} required
+          type="date" value={form.accessUntil} required={!form.crmId.trim()}
           onChange={(value) => onFormChange({ ...form, accessUntil: value })} /> : <TextField
           label="Телефон"
           value={form.phone}
@@ -2769,6 +2786,7 @@ function UserEditor({
   const [phone, setPhone] = useState(accessUser.phone ?? "");
   const external = accessUser.trainingRole === "EXTERNAL";
   const [accessUntil, setAccessUntil] = useState(() => courseAccessDate(accessUser.accessExpiresAtMs));
+  const expiryValue = accessUser.crmStudent && !accessUntil ? null : courseAccessEnd(accessUntil);
   const [temporaryPassword, setTemporaryPassword] = useState("");
   const [resetMessage, setResetMessage] = useState("");
   const [resetting, setResetting] = useState(false);
@@ -2986,10 +3004,10 @@ function UserEditor({
       <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-5">
         <button
           type="button"
-          disabled={external && !Number.isFinite(courseAccessEnd(accessUntil))}
+          disabled={external && expiryValue !== null && !Number.isFinite(expiryValue)}
           onClick={() =>
             void onUpdate(accessUser.id, {
-              ...(external ? { accessExpiresAtMs: courseAccessEnd(accessUntil) } : {}),
+              ...(external ? { accessExpiresAtMs: expiryValue } : {}),
               displayName,
               office,
               email,

@@ -321,6 +321,7 @@ function accessUserWrite(
   user: ImportUser,
   isNewUser: boolean,
   trainingRoleManual: boolean,
+  classifiedRole: ReturnType<typeof classifyTrainingRole>["role"],
   provisionedAuth: boolean,
   rotateLegacyPassword: boolean
 ) {
@@ -350,8 +351,9 @@ function accessUserWrite(
   if (user.city !== undefined) fields.city = firestoreValue(user.city);
   if (user.position !== undefined) fields.position = firestoreValue(user.position);
   if (user.crmUserTypes) fields.crmUserTypes = firestoreStringArray(user.crmUserTypes);
-  if (!trainingRoleManual) {
-    fields.trainingRole = firestoreValue(classifyTrainingRole(user.crmUserTypes ?? []).role);
+  fields.crmStudent = firestoreValue(classifiedRole === "EXTERNAL");
+  if (classifiedRole === "EXTERNAL" || !trainingRoleManual) {
+    fields.trainingRole = firestoreValue(classifiedRole);
     fields.trainingRoleManual = firestoreValue(false);
   }
   if (isNewUser) {
@@ -359,7 +361,7 @@ function accessUserWrite(
     fields.manual = firestoreValue(false);
     fields.source = firestoreValue("crm");
     fields.claimState = firestoreValue(
-      classifyTrainingRole(user.crmUserTypes ?? []).role === "MANUAL_REVIEW"
+      classifiedRole === "MANUAL_REVIEW"
         ? "manual_review"
         : "claimed"
     );
@@ -388,6 +390,7 @@ type AccessUserRecord = {
   email: string;
   source: string;
   trainingRole: string;
+  crmStudent: boolean;
   passwordResetRequested: boolean;
   passwordPolicyVersion: number;
   passwordChangedAt: string;
@@ -404,6 +407,7 @@ type AccessUserDocument = {
     email?: { stringValue?: string };
     source?: { stringValue?: string };
     trainingRole?: { stringValue?: string };
+    crmStudent?: { booleanValue?: boolean };
     manual?: { booleanValue?: boolean };
     passwordResetRequested?: { booleanValue?: boolean };
     passwordPolicyVersion?: { integerValue?: string };
@@ -433,6 +437,7 @@ function accessUserRecord(document: AccessUserDocument): AccessUserRecord {
     source: document.fields?.source?.stringValue ??
       (document.fields?.manual?.booleanValue ? "manual" : "crm"),
     trainingRole: document.fields?.trainingRole?.stringValue ?? "",
+    crmStudent: document.fields?.crmStudent?.booleanValue === true,
     passwordResetRequested: document.fields?.passwordResetRequested?.booleanValue === true,
     passwordPolicyVersion: Number(document.fields?.passwordPolicyVersion?.integerValue ?? 0),
     passwordChangedAt: document.fields?.passwordChangedAt?.timestampValue ?? "",
@@ -559,7 +564,8 @@ async function resolveImportIdentity(
     throw new ImportIdentityConflict("CRM ID и логин указывают на разные аккаунты.");
   }
   const existing = byId[0] ?? byLogin[0];
-  if (existing?.trainingRole === "EXTERNAL") {
+  if (existing?.trainingRole === "EXTERNAL" &&
+      (!existing.crmStudent || !providedCrmId || byId[0]?.uid !== existing.uid)) {
     throw new ImportIdentityConflict("Логин или CRM ID совпадает с внешним учеником; его аккаунт не изменён.");
   }
   if (existing && providedCrmId && existing.crmId !== providedCrmId &&
@@ -670,6 +676,8 @@ export async function POST(request: NextRequest) {
         continue;
       }
       const classification = classifyTrainingRole(user.crmUserTypes ?? []);
+      const classifiedRole = identity.existing?.crmStudent && classification.role === "MANUAL_REVIEW"
+        ? "EXTERNAL" : classification.role;
       for (const token of classification.unknownTokens) {
         console.warn("Unknown CRM user type", { crmId: user.crmId, token });
       }
@@ -696,8 +704,9 @@ export async function POST(request: NextRequest) {
         ? identity.existing.email
         : await loginToEmail(effectiveLogin);
       const provisionedAuth = user.active &&
-        classification.role !== "MANUAL_REVIEW" &&
-        (!identity.existing || identity.existing.claimState === "unclaimed");
+        classifiedRole !== "MANUAL_REVIEW" &&
+        (!identity.existing || identity.existing.claimState === "unclaimed" ||
+          (classifiedRole === "EXTERNAL" && identity.existing.claimState === "manual_review"));
       const rotateExistingPassword = user.active && !provisionedAuth &&
         Boolean(identity.existing && canRotateWeeklyPassword(identity.existing));
       const rotateLegacyPassword = rotateExistingPassword &&
@@ -773,7 +782,8 @@ export async function POST(request: NextRequest) {
           identity.uid,
           { ...user, crmId, login: effectiveLogin },
           !identity.existing,
-          identity.existing?.trainingRoleManual ?? false,
+          !identity.existing?.crmStudent && (identity.existing?.trainingRoleManual ?? false),
+          classifiedRole,
           provisionedAuth,
           rotateLegacyPassword
         )
@@ -803,7 +813,8 @@ export async function POST(request: NextRequest) {
       : [];
     for (const crmId of new Set(blockedIds)) {
       if (typeof crmId !== "string" || !crmId.trim() || importedCrmIds.has(crmId.trim())) continue;
-      const matches = existingAccessUsers.filter((item) => item.trainingRole !== "EXTERNAL" && item.crmId === crmId.trim());
+      const matches = existingAccessUsers.filter((item) =>
+        (item.trainingRole !== "EXTERNAL" || item.crmStudent) && item.crmId === crmId.trim());
       if (matches.length !== 1) {
         skipped += 1;
         console.warn("Blocked CRM ID without unique access profile", { crmId });
@@ -834,7 +845,7 @@ export async function POST(request: NextRequest) {
       );
       for (const user of existingAccessUsers) {
         const remainsInCrm = getUserKeys(user).some((key) => presentUserKeys.has(key));
-        if (user.trainingRole !== "EXTERNAL" && user.source !== "manual" && !remainsInCrm) {
+        if (user.source !== "manual" && (user.trainingRole !== "EXTERNAL" || user.crmStudent) && !remainsInCrm) {
           writes.push(archiveWrite(user.name));
         }
 

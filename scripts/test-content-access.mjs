@@ -69,6 +69,8 @@ test("course deadline is inclusive in Kazakhstan and fails closed without a vali
   assert.equal(expiry.hasCurrentAccess(learner, expires - 1), true);
   assert.equal(expiry.hasCurrentAccess(learner, expires), false);
   assert.equal(expiry.hasCurrentAccess({ trainingRole: "EXTERNAL" }), false);
+  assert.equal(expiry.hasCurrentAccess({ trainingRole: "EXTERNAL", crmStudent: true }), true);
+  assert.equal(expiry.hasCurrentAccess({ ...learner, crmStudent: true }, expires), false);
   assert.equal(expiry.hasCurrentAccess({ trainingRole: "MANAGER" }), true);
 });
 
@@ -78,6 +80,9 @@ test("external learners need explicit role or group access", () => {
   assert.equal(canAccessContent({ mode: "everyone" }, learner, new Set()), false);
   assert.equal(canAccessContent({ mode: "restricted", roles: ["EXTERNAL"] }, learner, new Set()), true);
   assert.equal(canAccessContent({ mode: "restricted", groupIds: ["premium"] }, learner, new Set(["premium"])), false);
+  const office = groups.officeGroupId("42");
+  assert.equal(canAccessContent({ mode: "restricted", groupIds: [office] },
+    { ...learner, officeIds: ["42"] }, new Set([office])), false);
 });
 
 test("staff and selected groups preserves employee visibility and rejects other externals", () => {
@@ -115,6 +120,7 @@ test("content API returns only permitted documents and hides tracks with unavail
   let revision = "first";
   let role = "MANAGER";
   let accessExpiresAtMs = 0;
+  let crmStudent = false;
   let catalogReads = 0;
   let groupArchived = false;
   let groupIds = ["pilot"];
@@ -131,7 +137,8 @@ test("content API returns only permitted documents and hides tracks with unavail
       if (url.includes("accounts:lookup")) return response({ users: [{ localId: "uid-1", email: authEmail }] });
       if (url.includes("oauth2.googleapis.com/token")) return response({ access_token: "service-token" });
       if (url.endsWith("/accessUsers/uid-1")) return response(document("accessUsers", "uid-1", {
-        active: true, archived: false, claimState: "claimed", trainingRole: role, groupIds, accessExpiresAtMs
+        active: true, archived: false, claimState: "claimed", trainingRole: role, groupIds, crmStudent,
+        ...(accessExpiresAtMs == null ? {} : { accessExpiresAtMs })
       }));
       if (url.endsWith("/catalogMeta/current")) return response(document("catalogMeta", "current", { revision }));
       if (url.includes("/materials?")) { catalogReads += 1; return response({ documents: [
@@ -249,6 +256,13 @@ test("content API returns only permitted documents and hides tracks with unavail
     accessExpiresAtMs = Date.now() + 60_000;
     assert.equal((await workerRequest("catalog")).status, 200);
     assert.equal((await playback()).status, 200);
+    crmStudent = true;
+    accessExpiresAtMs = null;
+    assert.deepEqual((await query()).data.materials.map(({ id }) => id), ["pilot"]);
+    assert.equal((await workerRequest("catalog")).status, 200);
+    assert.equal((await playback()).status, 200);
+    assert.equal(signed.at(-1).duration, 900);
+    crmStudent = false;
 
     role = "MANAGER";
     revision = "second";
