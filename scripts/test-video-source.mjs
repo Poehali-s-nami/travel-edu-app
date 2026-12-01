@@ -63,6 +63,15 @@ test("an empty or mismatched source cannot be saved as the newly chosen source",
   assert.equal(reference.validVideoSource("link", "javascript:void(0)"), false);
 });
 
+test("direct MP4 upload accepts large files up to the Hetzner single-request limit", () => {
+  assert.equal(reference.isValidVideoSize(1024 ** 3 + 1), true);
+  assert.equal(reference.isValidVideoSize(5_000_000_000), true);
+  assert.equal(reference.isValidVideoSize(5_000_000_001), false);
+  assert.equal(reference.isValidVideoSize(0), false);
+  assert.equal(reference.isValidVideoSize(1.5), false);
+  assert.equal(reference.isValidVideoSize("5000000000"), false);
+});
+
 function loadReadyPrivatePlayer() {
   const state = ["https://video.example.test/signed.mp4", "", 0];
   return load("../src/components/PrivateVideoPlayer.tsx", {

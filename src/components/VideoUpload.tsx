@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { RotateCcw, Upload, X } from "lucide-react";
 import { videoRequest } from "@/lib/video-client";
-import { MAX_VIDEO_BYTES } from "@/lib/video-reference";
+import { isValidVideoSize, VIDEO_UPLOAD_SIZE_MESSAGE } from "@/lib/video-reference";
 
 export function VideoUpload({ uploaded, onBusy, onChange }: {
   uploaded: boolean;
@@ -23,8 +23,8 @@ export function VideoUpload({ uploaded, onBusy, onChange }: {
     if (!file || active.current) return;
     setError("");
     setPendingFile(null);
-    if (!/\.mp4$/i.test(file.name) || !file.size || file.size > MAX_VIDEO_BYTES) {
-      setError("Выберите MP4 до 1 ГиБ.");
+    if (!/\.mp4$/i.test(file.name) || !isValidVideoSize(file.size)) {
+      setError(VIDEO_UPLOAD_SIZE_MESSAGE);
       return;
     }
     const controller = new AbortController();

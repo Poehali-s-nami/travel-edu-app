@@ -214,12 +214,12 @@ test("content API returns only permitted documents and hides tracks with unavail
     }), workerEnv);
     assert.equal((await upload(100)).status, 403);
     authEmail = workerEnv.ADMIN_EMAIL;
-    assert.equal((await upload(2 ** 31)).status, 400);
-    const accepted = await upload(100);
+    assert.equal((await upload(5_000_000_001)).status, 400);
+    const accepted = await upload(2 ** 31);
     assert.equal(accepted.status, 200);
     assert.equal((await accepted.json()).reference, `hetzner:${mediaKey}`);
     assert.equal(signed[1].method, "PUT");
-    assert.equal(signed[1].size, 100);
+    assert.equal(signed[1].size, 2 ** 31);
     authEmail = "user@example.com";
     assert.equal((await workerRequest("catalog")).status, 403);
     assert.equal((await workerRequest("complete-progress", { method: "POST", body: '{"materialId":"pilot"}' })).status, 403);

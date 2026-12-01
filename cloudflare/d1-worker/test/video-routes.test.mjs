@@ -75,8 +75,8 @@ test("release routes limit upload and playback to authorized users", async (t) =
   }
 
   assert.equal((await call("/admin/video-upload", "allowed", { size: 1 })).status, 403);
-  assert.equal((await call("/admin/video-upload", "admin", { size: 1024 ** 3 + 1 })).status, 400);
-  const upload = await call("/admin/video-upload", "admin", { size: 1024 });
+  assert.equal((await call("/admin/video-upload", "admin", { size: 5_000_000_001 })).status, 400);
+  const upload = await call("/admin/video-upload", "admin", { size: 5_000_000_000 });
   assert.equal(upload.status, 200);
   const { url: putUrl, reference } = await upload.json();
   assert.match(reference, /^hetzner:lessons\/[a-f0-9-]{36}\.mp4$/);

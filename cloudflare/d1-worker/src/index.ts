@@ -1,7 +1,7 @@
 import { DELETE_STALE_MIGRATION_DOCUMENTS_SQL } from "./migration-cleanup";
 import { runScheduledSync } from "./scheduled-sync";
 import { signVideo, type VideoStorageEnv } from "./video-storage";
-import { videoObjectKey, MAX_VIDEO_BYTES } from "../../../src/lib/video-reference";
+import { isValidVideoSize, videoObjectKey, VIDEO_UPLOAD_SIZE_MESSAGE } from "../../../src/lib/video-reference";
 import { hasCurrentAccess } from "../../../src/lib/access-expiry";
 
 interface Env extends VideoStorageEnv {
@@ -739,9 +739,8 @@ async function reconciliation(request: Request, env: Env, headers: HeadersInit) 
 async function uploadVideo(request: Request, env: Env, headers: HeadersInit) {
   if (!await verifyAdmin(request, env)) return json({ message: "Требуется доступ администратора." }, 403, headers);
   const input = await request.json().catch(() => null) as { size?: number } | null;
-  if (!input || typeof input.size !== "number" || !Number.isSafeInteger(input.size) ||
-      input.size <= 0 || input.size > MAX_VIDEO_BYTES) {
-    return json({ message: "Выберите MP4 до 1 ГиБ." }, 400, headers);
+  if (!isValidVideoSize(input?.size)) {
+    return json({ message: VIDEO_UPLOAD_SIZE_MESSAGE }, 400, headers);
   }
   const key = `lessons/${crypto.randomUUID()}.mp4`;
   const url = await signVideo(env, key, "PUT", 900, input.size);

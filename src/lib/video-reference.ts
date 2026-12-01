@@ -1,5 +1,10 @@
-export const MAX_VIDEO_BYTES = 1024 ** 3;
+export const MAX_VIDEO_BYTES = 5_000_000_000;
+export const VIDEO_UPLOAD_SIZE_MESSAGE = "Выберите MP4 до 5 ГБ.";
 export type VideoSource = "link" | "file";
+
+export function isValidVideoSize(size: unknown): size is number {
+  return typeof size === "number" && Number.isSafeInteger(size) && size > 0 && size <= MAX_VIDEO_BYTES;
+}
 
 export function videoObjectKey(reference: unknown): string | null {
   if (typeof reference !== "string") return null;
