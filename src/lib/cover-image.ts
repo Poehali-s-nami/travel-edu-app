@@ -2,6 +2,18 @@ export const MAX_COVER_BYTES = 5_000_000;
 export const COVER_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
 export const COVER_FORMAT_MESSAGE = "Выберите JPG, PNG или WebP до 5 МБ.";
 
+export function coverImageSrc(value?: string) {
+  const source = value?.trim();
+  if (!source) return undefined;
+  if (source.startsWith("/") && !source.startsWith("//") && !source.includes("\\")) return source;
+  try {
+    const url = new URL(source);
+    return url.protocol === "https:" && !url.username && !url.password ? url.href : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function detectCoverFormat(bytes: Uint8Array) {
   if (bytes.length < 16) return null;
   const startsWith = (offset: number, signature: number[]) =>

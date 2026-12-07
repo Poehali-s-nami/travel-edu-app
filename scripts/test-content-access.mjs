@@ -23,6 +23,7 @@ const expiry = load("../src/lib/access-expiry.ts");
 const videoReference = load("../src/lib/video-reference.ts");
 const { currentCatalogItem } = load("../src/lib/current-catalog-item.ts");
 const contentAccess = load("../src/lib/content-access.ts", { "./training-groups": groups });
+const programBlocks = load("../src/lib/program-blocks.ts", { "./content-access": contentAccess, "./access-expiry": expiry });
 const { audienceGroupIds, canAccessContent } = contentAccess;
 const heads = { mode: "restricted", roles: ["HEAD"], groupIds: [] };
 
@@ -69,6 +70,8 @@ test("course deadline is inclusive in Kazakhstan and fails closed without a vali
   assert.equal(expiry.hasCurrentAccess(learner, expires - 1), true);
   assert.equal(expiry.hasCurrentAccess(learner, expires), false);
   assert.equal(expiry.hasCurrentAccess({ trainingRole: "EXTERNAL" }), false);
+  assert.equal(expiry.hasCurrentAccess({ trainingRole: "EXTERNAL", crmStudent: true }), true);
+  assert.equal(expiry.hasCurrentAccess({ ...learner, crmStudent: true }, expires), false);
   assert.equal(expiry.hasCurrentAccess({ trainingRole: "MANAGER" }), true);
 });
 
@@ -78,6 +81,9 @@ test("external learners need explicit role or group access", () => {
   assert.equal(canAccessContent({ mode: "everyone" }, learner, new Set()), false);
   assert.equal(canAccessContent({ mode: "restricted", roles: ["EXTERNAL"] }, learner, new Set()), true);
   assert.equal(canAccessContent({ mode: "restricted", groupIds: ["premium"] }, learner, new Set(["premium"])), false);
+  const office = groups.officeGroupId("42");
+  assert.equal(canAccessContent({ mode: "restricted", groupIds: [office] },
+    { ...learner, officeIds: ["42"] }, new Set([office])), false);
 });
 
 test("staff and selected groups preserves employee visibility and rejects other externals", () => {
@@ -97,7 +103,8 @@ test("content API returns only permitted documents and hides tracks with unavail
     "next/server": { NextResponse: { json: (data, options = {}) => ({ data, status: options.status ?? 200 }) } },
     "@/lib/content-access": contentAccess,
     "@/lib/access-expiry": expiry,
-    "@/lib/training-groups": groups
+    "@/lib/training-groups": groups,
+    "@/lib/program-blocks": programBlocks
   });
   const previousFetch = globalThis.fetch;
   const previousCrypto = Object.getOwnPropertyDescriptor(globalThis, "crypto");
@@ -115,6 +122,8 @@ test("content API returns only permitted documents and hides tracks with unavail
   let revision = "first";
   let role = "MANAGER";
   let accessExpiresAtMs = 0;
+  let crmStudent = false;
+  let published = false;
   let catalogReads = 0;
   let groupArchived = false;
   let groupIds = ["pilot"];
@@ -126,14 +135,22 @@ test("content API returns only permitted documents and hides tracks with unavail
     Object.defineProperty(globalThis, "crypto", { configurable: true, value: { randomUUID: () => mediaKey.slice(8, -4), subtle: {
       importKey: async () => ({}), sign: async () => Uint8Array.from([1]).buffer
     } } });
-    globalThis.fetch = async (input) => {
+    globalThis.fetch = async (input, init) => {
       const url = String(input);
       if (url.includes("accounts:lookup")) return response({ users: [{ localId: "uid-1", email: authEmail }] });
       if (url.includes("oauth2.googleapis.com/token")) return response({ access_token: "service-token" });
       if (url.endsWith("/accessUsers/uid-1")) return response(document("accessUsers", "uid-1", {
-        active: true, archived: false, claimState: "claimed", trainingRole: role, groupIds, accessExpiresAtMs
+        active: true, archived: false, claimState: "claimed", trainingRole: role, groupIds, crmStudent,
+        ...(accessExpiresAtMs == null ? {} : { accessExpiresAtMs })
       }));
       if (url.endsWith("/catalogMeta/current")) return response(document("catalogMeta", "current", { revision }));
+      if (url.includes("/programs?")) return response({ documents: [
+        document("programs", "premium", { published, blocks: [{ trackId: "paid-track" }] })
+      ] });
+      if (url.endsWith("/tracks/paid-track")) return response(document("tracks", "paid-track", { materialIds: ["pilot", "video"] }));
+      if (url.endsWith("documents:batchGet")) return response(JSON.parse(init.body).documents.map(() => ({
+        found: document("tracks", "paid-track", { materialIds: ["pilot", "video"] })
+      })));
       if (url.includes("/materials?")) { catalogReads += 1; return response({ documents: [
         document("materials", "public", { title: "Public", archived: false }),
         document("materials", "head", { title: "Head", archived: false, audience: { mode: "restricted", roles: ["HEAD"], groupIds: [] } }),
@@ -179,12 +196,14 @@ test("content API returns only permitted documents and hides tracks with unavail
     const worker = load("../cloudflare/d1-worker/src/index.ts", {
       "./migration-cleanup": {},
       "./scheduled-sync": {},
+      "./programs": {},
       "../../../src/lib/access-expiry": expiry,
       "../../../src/lib/cover-image": load("../src/lib/cover-image.ts"),
       "./cover-storage": {},
       "../../../src/lib/content-access": contentAccess,
       "../../../src/lib/training-groups": groups,
       "../../../src/lib/video-reference": videoReference,
+      "../../../src/lib/program-blocks": programBlocks,
       "./video-storage": { signVideo: (_env, key, method, duration, size) => {
         signed.push({ key, method, duration, size });
         return "https://storage.example/signed";
@@ -251,11 +270,25 @@ test("content API returns only permitted documents and hides tracks with unavail
     accessExpiresAtMs = Date.now() + 60_000;
     assert.equal((await workerRequest("catalog")).status, 200);
     assert.equal((await playback()).status, 200);
+    crmStudent = true;
+    accessExpiresAtMs = null;
+    assert.deepEqual((await query()).data.materials.map(({ id }) => id), ["pilot"]);
+    assert.equal((await workerRequest("catalog")).status, 200);
+    assert.equal((await playback()).status, 200);
+    assert.equal(signed.at(-1).duration, 900);
+    published = true;
+    assert.deepEqual((await query()).data, { materials: [], tracks: [] });
+    assert.deepEqual(await (await workerRequest("catalog")).json(), { materials: [], tracks: [] });
+    assert.equal((await playback()).status, 403);
+    assert.equal((await workerRequest("complete-progress", { method: "POST", body: '{"materialId":"video"}' })).status, 403);
+    crmStudent = false;
 
     role = "MANAGER";
     revision = "second";
     const refreshed = await route.GET(new Request("https://example.com/api/content", { headers: { authorization: "Bearer valid-token" } }));
     assert.equal(refreshed.status, 200);
+    assert.ok(refreshed.data.materials.some(({ id }) => id === "pilot"));
+    assert.equal((await playback()).status, 200);
     assert.equal(catalogReads, 4, "A content edit must reload both collections");
   } finally {
     globalThis.fetch = previousFetch;

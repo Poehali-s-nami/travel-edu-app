@@ -20,9 +20,15 @@ function load(path, dependencies = {}) {
 }
 
 const reference = load("../src/lib/video-reference.ts");
+const coverImage = load("../src/lib/cover-image.ts");
+const youtube = load("../src/lib/youtube.ts");
+const coverUrl = "https://api.example.invalid/covers/12345678-abcd-4321-8888-123456789abc.webp";
+const { VideoPoster } = load("../src/components/VideoPoster.tsx", {
+  "next/image": { default: ({ src, alt }) => createElement("img", { src, alt }) }
+});
 const { CoverField } = load("../src/components/CoverField.tsx", {
   "next/image": { default: () => null },
-  "@/lib/cover-image": load("../src/lib/cover-image.ts"),
+  "@/lib/cover-image": coverImage,
   "@/lib/video-client": {},
 });
 const { VideoSourceField } = load("../src/components/VideoSourceField.tsx", {
@@ -108,14 +114,22 @@ test("private player keeps playback controls but hides the download command", ()
   assert.equal(prevented, true);
 });
 
+test("private video accepts the same cover as its native poster after Play", () => {
+  const video = loadReadyPrivatePlayer()({ id: "lesson", title: "Lesson", poster: coverUrl, autoPlay: true });
+  assert.equal(video.props.poster, coverUrl);
+  assert.equal(video.props.autoPlay, true);
+});
+
 test("legacy lessons keep their embedded player alongside private video lessons", () => {
   const { ContentModal } = load("../src/components/ContentModal.tsx", {
     "@/lib/video-reference": reference,
-    "@/lib/youtube": load("../src/lib/youtube.ts"),
+    "@/lib/youtube": youtube,
+    "@/lib/cover-image": coverImage,
+    "@/components/VideoPoster": { VideoPoster },
     "@/components/PrivateVideoPlayer": { PrivateVideoPlayer: () => createElement("video", { controls: true }) },
   });
-  const render = (url) => renderToStaticMarkup(createElement(ContentModal, {
-    material: { id: "lesson", type: "video", title: "Lesson", format: "Video", description: "Test", category: [], tags: [], url },
+  const render = (url, coverUrl) => renderToStaticMarkup(createElement(ContentModal, {
+    material: { id: "lesson", type: "video", title: "Lesson", format: "Video", description: "Test", category: [], tags: [], url, coverUrl },
     onClose() {},
   }));
   const legacy = render("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
@@ -124,4 +138,21 @@ test("legacy lessons keep their embedded player alongside private video lessons"
   const privateVideo = render("hetzner:lessons/12345678-abcd-4321-8888-123456789abc.mp4");
   assert.match(privateVideo, /<video/);
   assert.doesNotMatch(privateVideo, /<iframe|Открыть источник|hetzner:/);
+  for (const source of ["https://www.youtube.com/watch?v=dQw4w9WgXcQ", "hetzner:lessons/12345678-abcd-4321-8888-123456789abc.mp4"]) {
+    const covered = render(source, coverUrl);
+    assert.ok(covered.includes(coverUrl));
+    assert.match(covered, /aria-label="Воспроизвести: Lesson"/);
+    assert.doesNotMatch(covered, /<iframe|<video/);
+  }
+});
+
+test("autoplay is only added to supported HTTPS video embeds", () => {
+  assert.equal(youtube.withEmbedAutoplay("https://www.youtube.com/embed/abcdef?start=40"),
+    "https://www.youtube.com/embed/abcdef?start=40&autoplay=1");
+  assert.equal(youtube.withEmbedAutoplay("https://player.vimeo.com/video/456?h=abc"),
+    "https://player.vimeo.com/video/456?h=abc&autoplay=1");
+  assert.equal(youtube.withEmbedAutoplay("https://drive.google.com/file/d/abc/preview"),
+    "https://drive.google.com/file/d/abc/preview");
+  assert.equal(coverImage.coverImageSrc("javascript:void(0)"), undefined);
+  assert.equal(coverImage.coverImageSrc(coverUrl), coverUrl);
 });

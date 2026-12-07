@@ -10,7 +10,7 @@ import {
   UserRound
 } from "lucide-react";
 import Image from "next/image";
-import { isStoredCoverUrl } from "@/lib/cover-image";
+import { coverImageSrc, isStoredCoverUrl } from "@/lib/cover-image";
 import type { Material } from "@/types/material";
 import { videoFormat } from "@/lib/materials";
 
@@ -26,6 +26,7 @@ export function MaterialCard({
   onOpen
 }: MaterialCardProps) {
   const CoverIcon = material.type === "video" ? Play : FileText;
+  const coverUrl = coverImageSrc(material.coverUrl);
   const visibleTags = material.tab === "webinars"
     ? [...material.category.slice(0, 2), ...(material.tags ?? []).slice(0, 2)]
     : [...material.category, ...(material.tags ?? [])].slice(0, 4);
@@ -39,10 +40,10 @@ export function MaterialCard({
       }`}
     >
       <div className="relative aspect-[16/10] overflow-hidden bg-gradient-to-br from-orange-50 via-white to-slate-100">
-        {material.coverUrl ? (
+        {coverUrl ? (
           <Image
-            src={material.coverUrl}
-            unoptimized={isStoredCoverUrl(material.coverUrl)}
+            src={coverUrl}
+            unoptimized={isStoredCoverUrl(coverUrl)}
             alt={material.title}
             fill
             sizes="(min-width: 1024px) 33vw, 100vw"

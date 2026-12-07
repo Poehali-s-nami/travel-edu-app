@@ -69,7 +69,8 @@ const cases = {
     "Маркетолог",
     "Сотрудник Колл Центра"
   ],
-  PARTNER: ["Intro", "Profi", "Фрилансер"],
+  PARTNER: ["Profi", "Фрилансер"],
+  EXTERNAL: ["Intro", "  INTRO KZ ", "Intro, Менеджер, Сотрудник отдела контроля"],
   MANUAL_REVIEW: ["Администратор"]
 };
 
@@ -83,6 +84,8 @@ for (const [expected, inputs] of Object.entries(cases)) {
 
 test("unknown and empty types require review; token matching is exact", () => {
   assert.equal(classifyTrainingRole([]).role, "MANUAL_REVIEW");
+  assert.equal(classifyTrainingRole(["Introductory"]).role, "MANUAL_REVIEW");
+  assert.equal(classifyTrainingRole(["Студент"]).role, "MANUAL_REVIEW");
   assert.deepEqual(classifyTrainingRole(["Контент менеджерский"]), {
     role: "MANUAL_REVIEW",
     unknownTokens: ["Контент менеджерский"]
@@ -91,8 +94,28 @@ test("unknown and empty types require review; token matching is exact", () => {
 
 test("normalization and priority are stable across separate CRM rows", () => {
   assert.equal(classifyTrainingRole(["  РУКОВОДИТЕЛЬ  ", "Сотрудник   отдела контроля и развития KZ"]).role, "EMPLOYEE");
+  assert.deepEqual(classifyTrainingRole(["Руководитель", "INTRO"]), { role: "EXTERNAL", unknownTokens: [] });
 });
 
 test("known tokens are not logged as unknown", () => {
   assert.deepEqual(classifyTrainingRole(["Руководитель", "Менеджер"]).unknownTokens, []);
+});
+
+test("CRM preview preserves Intro from a second row with the same CRM ID and no login", () => {
+  const form = readFileSync(new URL("../src/components/AdminForm.tsx", import.meta.url), "utf8");
+  const parser = form.slice(form.indexOf("function normalizeImportValue("), form.indexOf("export function AdminForm("));
+  const { outputText } = ts.transpileModule(parser, { compilerOptions: { target: ts.ScriptTarget.ES2022 } });
+  const normalizeLogin = (value) => value.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
+  const preview = new Function("normalizeLogin", outputText + "\nreturn buildImportPreview;")(normalizeLogin)(
+    "fixture.xlsx",
+    [
+      ["ID пользователя", "Логин", "ФИО", "Тип пользователя", "Доступ в CRM"],
+      ["17", "test.intro", "Тестовый ученик", "Менеджер", "1"],
+      ["17", "", "Тестовый ученик", "Intro", "1"],
+      ["18", "test.profi", "Другой пользователь", "Profi", "1"],
+    ]
+  );
+  assert.equal(preview.validUsers.length, 2);
+  assert.deepEqual(preview.validUsers.map(({ login, crmUserTypes }) => [login, classifyTrainingRole(crmUserTypes).role]),
+    [["test.intro", "EXTERNAL"], ["test.profi", "PARTNER"]]);
 });

@@ -48,6 +48,7 @@ import {
 } from "@/components/FilterSidebar";
 import { MaterialCard } from "@/components/MaterialCard";
 import { TrackCard } from "@/components/TrackCard";
+import { ProgramCatalog } from "@/components/ProgramCatalog";
 import { TrackModal } from "@/components/TrackModal";
 import { UserLogin } from "@/components/UserLogin";
 import { PasswordChangeGate } from "@/components/PasswordChangeGate";
@@ -282,6 +283,7 @@ export default function Home() {
           groupIds: Array.isArray(data.groupIds) ? data.groupIds : [],
           trainingRole: data.trainingRole,
           accessExpiresAtMs: data.accessExpiresAtMs,
+          crmStudent: data.crmStudent === true,
           email: data.email ?? "",
           phone: data.phone ?? "",
           role: data.role ?? "user",
@@ -1080,6 +1082,7 @@ export default function Home() {
           />
 
           <section className="min-w-0 space-y-5">
+            {activeTab === "tracks" && user && canUsePlatform && !isAdmin ? <ProgramCatalog key={contentMembershipKey} /> : null}
             {activeTab === "webinars" ? (
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div role="group" aria-label="Формат видео" className="flex max-w-full gap-1 overflow-x-auto rounded-lg bg-white p-1 ring-1 ring-slate-200">

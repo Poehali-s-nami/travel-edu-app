@@ -234,6 +234,62 @@ test("CRM import neither updates nor archives an external learner", async () => 
   assert.equal(state.commits.length, 0);
 });
 
+test("CRM creates students as external learners even when staff roles are present", async () => {
+  const state = setup();
+  const response = await importUsers([{ ...user("crm-student", "student"), crmUserTypes: ["Менеджер", "Intro"] }]);
+  assert.equal(response.status, 200);
+  assert.equal(state.created[0].localId, "crm-student");
+  const fields = state.commits[0].writes[0].update.fields;
+  assert.equal(fields.trainingRole.stringValue, "EXTERNAL");
+  assert.equal(fields.crmStudent.booleanValue, true);
+  assert.equal(fields.claimState.stringValue, "claimed");
+});
+
+test("CRM conservatively reclassifies the same linked student without changing password or enrollments", async () => {
+  const existing = profile("firebase-uid", "linked-student");
+  existing.fields.crmId = { stringValue: "crm-student" };
+  existing.fields.trainingRole = { stringValue: "EXTERNAL" };
+  existing.fields.crmStudent = { booleanValue: true };
+  existing.fields.trainingRoleManual = { booleanValue: true };
+  for (const [crmUserTypes, expected] of [[[], "EXTERNAL"], [["Intro"], "EXTERNAL"], [["Менеджер"], "MANAGER"]]) {
+    const state = setup({
+      profiles: [existing], authUsers: [{ localId: "firebase-uid", email: "student@example.invalid" }]
+    });
+    const response = await importUsers([{ ...user("crm-student", "linked-student"), crmUserTypes }]);
+    assert.equal(response.status, 200);
+    assert.equal(response.data.conflicts.length, 0);
+    assert.equal(state.created.length, 0);
+    const result = state.commits[0].writes[0];
+    assert.ok(result.update.name.endsWith("/firebase-uid"));
+    assert.equal(result.update.fields.trainingRole?.stringValue, expected);
+    assert.equal(result.update.fields.crmStudent.booleanValue, expected === "EXTERNAL");
+    assert.ok(!("password" in state.updated[0]));
+    assert.ok(!result.updateMask.fieldPaths.includes("groupIds"));
+  }
+});
+
+test("an existing Intro partner becomes external on the same UID despite a manual staff override", async () => {
+  const existing = profile("firebase-uid", "intro-learner");
+  existing.fields.crmId = { stringValue: "crm-intro" };
+  existing.fields.trainingRole = { stringValue: "PARTNER" };
+  existing.fields.trainingRoleManual = { booleanValue: true };
+  existing.fields.passwordPolicyVersion = { integerValue: "1" };
+  const state = setup({
+    profiles: [existing], authUsers: [{ localId: "firebase-uid", email: "intro@example.invalid" }]
+  });
+  const response = await importUsers([{ ...user("crm-intro", "intro-learner"), crmUserTypes: ["Intro"] }]);
+  assert.equal(response.status, 200);
+  assert.equal(response.data.conflicts.length, 0);
+  assert.equal(state.created.length, 0);
+  const { update, updateMask } = state.commits[0].writes[0];
+  assert.ok(update.name.endsWith("/firebase-uid"));
+  assert.equal(update.fields.trainingRole.stringValue, "EXTERNAL");
+  assert.equal(update.fields.trainingRoleManual.booleanValue, false);
+  assert.equal(update.fields.crmStudent.booleanValue, true);
+  assert.ok(!("password" in state.updated[0]));
+  assert.ok(!updateMask.fieldPaths.includes("groupIds"));
+});
+
 test("repeat import preserves an existing password and UID", async () => {
   const state = setup({
     profiles: [profile("crm-1", "first")],

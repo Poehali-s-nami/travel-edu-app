@@ -34,6 +34,7 @@ const id = "test-video";
 const encode = (value) => Array.isArray(value)
   ? { arrayValue: { values: value.map(encode) } }
   : typeof value === "string" ? { stringValue: value }
+  : typeof value === "number" ? { integerValue: String(value) }
   : typeof value === "boolean" ? { booleanValue: value }
   : { mapValue: { fields: fields(value) } };
 const fields = (value) => Object.fromEntries(Object.entries(value).map(([key, val]) => [key, encode(val)]));
@@ -41,6 +42,7 @@ const fields = (value) => Object.fromEntries(Object.entries(value).map(([key, va
 test("cover upload verifies admin, image format and size; the image route cannot serve video objects", async (t) => {
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aKtcAAAAASUVORK5CYII=", "base64");
   const stored = new Map();
+  let redirectStorage = false;
   t.mock.method(globalThis, "fetch", async (input, init) => {
     const url = new URL(input);
     if (url.hostname === "identitytoolkit.googleapis.com") {
@@ -50,6 +52,8 @@ test("cover upload verifies admin, image format and size; the image route cannot
     assert.equal(url.hostname, "psnhub-video-fixture.fsn1.your-objectstorage.com");
     assert.match(url.pathname, /^\/covers\/[\da-f-]{36}\.png$/);
     assert.ok(url.searchParams.has("X-Amz-Signature"));
+    assert.equal(init.redirect, "manual");
+    if (redirectStorage) return new Response(null, { status: 307, headers: { location: "https://elsewhere.invalid" } });
     if (init?.method === "PUT") {
       assert.equal(url.searchParams.get("X-Amz-SignedHeaders"), "content-length;content-type;host");
       assert.equal(init.headers["content-type"], "image/png");
@@ -80,6 +84,49 @@ test("cover upload verifies admin, image format and size; the image route cannot
   assert.deepEqual(Buffer.from(await displayed.arrayBuffer()), png);
   assert.equal((await worker.fetch(new Request(origin + "/covers/12345678-abcd-4321-8888-123456789abc.mp4"), env)).status, 404);
   assert.equal(stored.size, 1);
+  redirectStorage = true;
+  assert.equal((await upload(png, "admin")).status, 503);
+  assert.equal((await worker.fetch(new Request(url), env)).status, 503);
+  assert.equal(stored.size, 1);
+});
+
+test("stored video verification is admin only, checks metadata, and never returns signed URLs", async (t) => {
+  const reference = "hetzner:lessons/12345678-abcd-4321-8888-123456789abc.mp4";
+  let storageCalls = 0;
+  let storageStatus = 200;
+  let mime = "video/mp4";
+  t.mock.method(globalThis, "fetch", async (input, init) => {
+    const url = new URL(input);
+    if (url.hostname === "identitytoolkit.googleapis.com") {
+      const { idToken } = JSON.parse(init.body);
+      return Response.json({ users: [{ localId: idToken, email: idToken === "admin" ? adminEmail : "student@staging.invalid" }] });
+    }
+    ++storageCalls;
+    assert.equal(url.hostname, "psnhub-video-fixture.fsn1.your-objectstorage.com");
+    assert.equal(url.pathname, "/" + reference.slice("hetzner:".length));
+    assert.ok(url.searchParams.has("X-Amz-Signature"));
+    assert.equal(init.method, "HEAD");
+    assert.equal(init.redirect, "manual");
+    return new Response(null, { status: storageStatus, headers: { "content-type": mime, "content-length": "42" } });
+  });
+  const verify = (references, token = "admin") => worker.fetch(new Request(origin + "/admin/video-verify-objects", {
+    method: "POST", body: JSON.stringify({ references }),
+    headers: { "content-type": "application/json", authorization: "Bearer " + token }
+  }), env);
+  assert.equal((await verify([reference], "student")).status, 403);
+  assert.equal((await verify(["https://example.com/movie.mp4"])).status, 400);
+  assert.equal((await verify([reference, reference])).status, 400);
+  assert.equal(storageCalls, 0);
+  const success = await verify([reference]);
+  assert.equal(success.status, 200);
+  assert.equal(success.headers.get("cache-control"), "private, no-store");
+  assert.deepEqual(await success.json(), { verified: 1 });
+  mime = "text/html";
+  assert.equal((await verify([reference])).status, 422);
+  storageStatus = 404;
+  assert.equal((await verify([reference])).status, 422);
+  storageStatus = 307;
+  assert.equal((await verify([reference])).status, 503);
 });
 
 test("release routes limit upload and playback to authorized users", async (t) => {
@@ -139,4 +186,92 @@ test("release routes limit upload and playback to authorized users", async (t) =
   assert.equal((await play("admin")).status, 200);
   material.url = "https://www.youtube.com/watch?v=example";
   assert.equal((await play("admin")).status, 403, "legacy links do not use the private video API");
+});
+
+test("program route uses live group and per-block expiry and only returns teaser fields for locked blocks", async (t) => {
+  const now = Date.now();
+  const audience = { mode: "restricted", roles: [], groupIds: ["students"] };
+  const key = "lessons/12345678-abcd-4321-8888-123456789abc.mp4";
+  const profile = { trainingRole: "EXTERNAL", active: true, claimState: "claimed",
+    groupIds: ["students"], crmStudent: true };
+  const records = new Map(Object.entries({
+    "programs/course": { title: "Course", published: true, audience, blocks: [
+      { trackId: "base", audience }, { trackId: "marketing", audience }, { trackId: "directions", audience },
+    ] },
+    "programs/draft": { title: "Draft", published: false, audience },
+    "tracks/base": { title: "Base", materialIds: ["base-lesson"], testUrl: "https://private.invalid/test" },
+    "tracks/marketing": { title: "Marketing", materialIds: ["marketing-lesson", "archived"] },
+    "tracks/directions": { title: "Directions", materialIds: ["directions-lesson"] },
+    "materials/base-lesson": { title: "Lesson 1", type: "file", url: "https://private.invalid/base" },
+    "materials/marketing-lesson": { title: "Lesson 2", type: "video", url: "hetzner:" + key },
+    "materials/directions-lesson": { title: "Lesson 3", type: "file", url: "https://private.invalid/directions" },
+    "materials/archived": { title: "Archived lesson", archived: true },
+    "trainingGroups/students": { archived: false },
+    "accessUsers/learner": profile,
+    "accessUsers/outsider": { ...profile, groupIds: [] },
+    "accessUsers/reset": { ...profile, passwordResetRequested: true },
+    "programAccess/learner/programs/course": { grants: [
+      { programId: "course", trackId: "base", expiresAtMs: now },
+      { programId: "course", trackId: "marketing", expiresAtMs: now + 60_000 },
+    ] },
+  }));
+  const root = "projects/staging-fixture/databases/(default)/documents";
+  const doc = (path) => ({ name: root + "/" + path, fields: fields(records.get(path)) });
+
+  t.mock.method(globalThis, "fetch", async (input, init) => {
+    const url = new URL(input);
+    if (url.hostname === "identitytoolkit.googleapis.com") {
+      const { idToken } = JSON.parse(init.body);
+      return Response.json({ users: [{ localId: idToken }] });
+    }
+    if (url.hostname === "oauth2.googleapis.com") return Response.json({ access_token: "fixture" });
+    assert.equal(url.hostname, "firestore.googleapis.com");
+    if (url.pathname.endsWith(":batchGet")) {
+      const { documents, mask } = JSON.parse(init.body);
+      return Response.json(documents.map((name) => {
+        const path = name.slice(root.length + 1);
+        if (!records.has(path)) return { missing: name };
+        const found = doc(path);
+        if (mask) found.fields = Object.fromEntries(Object.entries(found.fields).filter(([field]) => mask.fieldPaths.includes(field)));
+        return { found };
+      }).reverse());
+    }
+    const path = decodeURIComponent(url.pathname.slice(("/v1/" + root + "/").length));
+    if (path === "programs") return Response.json({ documents: [doc("programs/course"), doc("programs/draft")] });
+    return records.has(path) ? Response.json(doc(path)) : new Response(null, { status: 404 });
+  });
+
+  const call = (action, payload = {}, session = "learner") => worker.fetch(new Request(origin + "/v1/programs", {
+    method: "POST", headers: { origin, "content-type": "application/json",
+      ...(session ? { authorization: "Bearer " + session } : {}) },
+    body: JSON.stringify({ action, programId: "course", ...payload }),
+  }), env);
+  assert.equal((await call("list", {}, "")).status, 401);
+  assert.equal((await call("list", {}, "reset")).status, 403);
+  assert.deepEqual((await (await call("list")).json()).programs.map(({ id }) => id), ["course"]);
+  assert.deepEqual((await (await call("list", {}, "outsider")).json()).programs, []);
+  assert.equal((await call("overview", {}, "outsider")).status, 403);
+  assert.equal((await call("overview", { programId: "draft" })).status, 403);
+  const overview = await call("overview");
+  assert.equal(overview.headers.get("cache-control"), "private, no-store");
+  const body = await overview.text();
+  assert.doesNotMatch(body, /private\.invalid|hetzner:|base-lesson|marketing-lesson|Archived lesson/);
+  assert.deepEqual(JSON.parse(body).blocks.map(({ available, lessons }) => [available, lessons[0].title]),
+    [[false, "Lesson 1"], [true, "Lesson 2"], [false, "Lesson 3"]]);
+  assert.equal((await call("open", { trackId: "base" })).status, 403);
+  assert.equal((await call("open", { trackId: "directions" })).status, 403);
+  assert.deepEqual((await (await call("open", { trackId: "marketing" })).json()).lessons,
+    [{ id: "marketing-lesson", title: "Lesson 2", completed: false }]);
+  assert.equal((await call("lesson", { trackId: "marketing", materialId: "base-lesson" })).status, 403);
+  const request = { trackId: "marketing", materialId: "marketing-lesson" };
+  const lesson = await call("lesson", request);
+  assert.equal(lesson.status, 200);
+  const signed = new URL((await lesson.json()).url);
+  assert.equal(signed.pathname, "/" + key);
+  assert.ok(Number(signed.searchParams.get("X-Amz-Expires")) > 0 && Number(signed.searchParams.get("X-Amz-Expires")) <= 60);
+  records.get("trainingGroups/students").archived = true;
+  assert.equal((await call("lesson", request)).status, 403);
+  records.get("trainingGroups/students").archived = false;
+  records.get("programAccess/learner/programs/course").grants.pop();
+  assert.equal((await call("lesson", request)).status, 403);
 });

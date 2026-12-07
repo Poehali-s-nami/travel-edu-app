@@ -39,7 +39,7 @@ export async function storeCover(request: Request, env: VideoStorageEnv) {
   const key = `covers/${crypto.randomUUID()}.${format.extension}`;
   const url = await signStorageObject(env, key, "PUT", 120, { size: bytes.byteLength, mime: format.mime });
   if (!url) return { status: 503 } as const;
-  const response = await fetch(url, { method: "PUT", headers: { "content-type": format.mime }, body: bytes, redirect: "error" });
+  const response = await fetch(url, { method: "PUT", headers: { "content-type": format.mime }, body: bytes, redirect: "manual" });
   if (!response.ok) return { status: 503 } as const;
   return { status: 200, url: new URL(`/${key}`, request.url).href } as const;
 }
@@ -49,7 +49,7 @@ export async function serveCover(path: string, env: VideoStorageEnv) {
   if (!mime) return new Response(null, { status: 404 });
   const url = await signStorageObject(env, path.slice(1), "GET", 120);
   if (!url) return new Response(null, { status: 503 });
-  const response = await fetch(url, { redirect: "error" });
+  const response = await fetch(url, { redirect: "manual" });
   if (!response.ok) return new Response(null, { status: response.status === 404 ? 404 : 503 });
   if (response.headers.get("content-type") !== mime) return new Response(null, { status: 404 });
   return new Response(response.body, { headers: {

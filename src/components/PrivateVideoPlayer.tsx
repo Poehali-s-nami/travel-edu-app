@@ -2,7 +2,9 @@
 import { useEffect, useRef, useState } from "react";
 import { videoRequest } from "@/lib/video-client";
 
-export function PrivateVideoPlayer({ id, title }: { id: string; title: string }) {
+export function PrivateVideoPlayer({ id, title, poster, autoPlay }: {
+  id: string; title: string; poster?: string; autoPlay?: boolean;
+}) {
   const [url, setUrl] = useState("");
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
@@ -22,7 +24,7 @@ export function PrivateVideoPlayer({ id, title }: { id: string; title: string })
     <button type="button" className="underline" onClick={() => { setError(""); setUrl(""); setAttempt((count) => count + 1); }}>Повторить</button>
   </div>;
   if (!url) return <p role="status" className="p-4">Загружаем видео…</p>;
-  return <video src={url} aria-label={title} controls controlsList="nodownload" playsInline preload="metadata"
+  return <video src={url} poster={poster} autoPlay={autoPlay} aria-label={title} controls controlsList="nodownload" playsInline preload="metadata"
     className="h-full w-full bg-black"
     onContextMenu={(event) => event.preventDefault()}
     onLoadedMetadata={(event) => { if (position.current > 0) event.currentTarget.currentTime = position.current; }}

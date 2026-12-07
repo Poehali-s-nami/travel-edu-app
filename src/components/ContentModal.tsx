@@ -2,9 +2,11 @@
 
 import { useEffect, useState } from "react";
 import { CheckCircle2, ExternalLink, Share2, X } from "lucide-react";
-import { getYouTubeEmbedUrl } from "@/lib/youtube";
+import { getYouTubeEmbedUrl, withEmbedAutoplay } from "@/lib/youtube";
+import { coverImageSrc } from "@/lib/cover-image";
 import { videoObjectKey } from "@/lib/video-reference";
 import { PrivateVideoPlayer } from "@/components/PrivateVideoPlayer";
+import { VideoPoster } from "@/components/VideoPoster";
 import type { Material } from "@/types/material";
 
 type ContentModalProps = {
@@ -117,6 +119,7 @@ export function ContentModal({
   }
 
   const privateVideo = material.type === "video" && Boolean(videoObjectKey(material.url));
+  const coverUrl = coverImageSrc(material.coverUrl);
   const previewUrl =
     material.type === "video"
       ? getVideoPreviewUrl(material.url)
@@ -154,17 +157,14 @@ export function ContentModal({
 
         <div className="h-[30dvh] min-h-[12rem] shrink-0 bg-slate-100 p-3 sm:min-h-0 sm:flex-1 sm:p-5">
           <div className="h-full min-h-0 overflow-hidden rounded-xl bg-white shadow-sm">
-            {privateVideo ? <PrivateVideoPlayer key={material.id + material.url} id={material.id} title={material.title} /> : <iframe
-              src={previewUrl}
-              title={material.title}
-              className="h-full w-full"
-              allow={
-                material.type === "video"
-                  ? "accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                  : undefined
-              }
-              allowFullScreen
-            />}
+            {material.type === "video" ? (
+              <VideoPoster key={JSON.stringify([material.id, material.url, coverUrl])} title={material.title} coverUrl={coverUrl}>
+                {(started) => privateVideo
+                  ? <PrivateVideoPlayer id={material.id} title={material.title} poster={coverUrl} autoPlay={started} />
+                  : <iframe src={started ? withEmbedAutoplay(previewUrl) : previewUrl} title={material.title} className="h-full w-full"
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowFullScreen />}
+              </VideoPoster>
+            ) : <iframe src={previewUrl} title={material.title} className="h-full w-full" allowFullScreen />}
           </div>
         </div>
 

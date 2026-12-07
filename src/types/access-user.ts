@@ -18,7 +18,8 @@ export type AccessUser = {
   trainingRoleManual?: boolean;
   crmUserTypes?: string[];
   claimState?: "unclaimed" | "claiming" | "claimed" | "manual_review";
-  accessExpiresAtMs?: number;
+  accessExpiresAtMs?: number | null;
+  crmStudent?: boolean;
   active: boolean;
   archived: boolean;
   manual?: boolean;

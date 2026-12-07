@@ -1,12 +1,14 @@
 import { DELETE_STALE_MIGRATION_DOCUMENTS_SQL } from "./migration-cleanup";
 import { runScheduledSync } from "./scheduled-sync";
-import { signVideo, type VideoStorageEnv } from "./video-storage";
-import { isValidVideoSize, videoObjectKey, VIDEO_UPLOAD_SIZE_MESSAGE } from "../../../src/lib/video-reference";
+import { signStorageObject, signVideo, type VideoStorageEnv } from "./video-storage";
+import { isValidVideoSize, MAX_PRIVATE_TRACK_IMPORT, videoObjectKey, VIDEO_UPLOAD_SIZE_MESSAGE } from "../../../src/lib/video-reference";
 import { hasCurrentAccess } from "../../../src/lib/access-expiry";
 import { COVER_FORMAT_MESSAGE } from "../../../src/lib/cover-image";
 import { serveCover, storeCover } from "./cover-storage";
 import { audienceGroupIds, canAccessContent } from "../../../src/lib/content-access";
 import { officeGroupId } from "../../../src/lib/training-groups";
+import { programResponse, validProgramId } from "./programs";
+import { publishedProgramContent } from "../../../src/lib/program-blocks";
 
 interface Env extends VideoStorageEnv {
   DB: D1Database;
@@ -513,6 +515,9 @@ async function completeProgress(request: Request, env: Env, headers: HeadersInit
     return json({ message: "Нет доступа." }, 403, headers);
   }
 
+  if (profile?.trainingRole === "EXTERNAL" && (await readProgramContent(env, token)).materials.has(materialId)) {
+    return json({ message: "Материал доступен только внутри программы." }, 403, headers);
+  }
   const materialRow = await env.DB.prepare("SELECT data_json FROM materials WHERE id = ?")
     .bind(materialId).first<{ data_json: string }>();
   if (!materialRow) return json({ message: "Материал недоступен." }, 403, headers);
@@ -547,16 +552,19 @@ async function completeProgress(request: Request, env: Env, headers: HeadersInit
   );
   if (!response.ok) throw new Error(`Firestore progress write failed: ${response.status}`);
   const progress = (await response.json()) as FirestoreDocument;
+  const d1Synced = await syncSavedProgress(env, progress, authUser.localId);
+  return json({ completed: true, materialId, d1Synced }, 200, headers);
+}
 
-  let d1Synced = false;
+async function syncSavedProgress(env: Env, progress: FirestoreDocument, uid: string) {
   try {
-    const runId = await ensureLiveSyncRun(env, "learningProgress", authUser.localId);
+    const runId = await ensureLiveSyncRun(env, "learningProgress", uid);
     await savePage(env, "learningProgress", [progress], runId);
-    d1Synced = true;
+    return true;
   } catch (error) {
     console.error("Confirmed progress D1 synchronization failed", error);
+    return false;
   }
-  return json({ completed: true, materialId, d1Synced }, 200, headers);
 }
 
 function cleanupStatements(env: Env, collection: string, runId: string) {
@@ -732,6 +740,36 @@ async function uploadVideo(request: Request, env: Env, headers: HeadersInit) {
   return json({ url, reference: `hetzner:${key}` }, 200, headers);
 }
 
+async function verifyStoredVideos(request: Request, env: Env, headers: HeadersInit) {
+  if (!await verifyAdmin(request, env)) return json({ message: "Требуется доступ администратора." }, 403, headers);
+  const input = await request.json().catch(() => null) as { references?: unknown } | null;
+  const references = input?.references;
+  if (!Array.isArray(references) || !references.length || references.length > MAX_PRIVATE_TRACK_IMPORT) {
+    return json({ message: "Некорректное число файлов в пакете." }, 400, headers);
+  }
+  const keys = references.map(videoObjectKey);
+  if (keys.some((key) => !key) || new Set(keys).size !== keys.length) {
+    return json({ message: "Некорректные или повторяющиеся ссылки." }, 400, headers);
+  }
+  const invalid: number[] = [];
+  for (let start = 0; start < keys.length; start += 4) {
+    const batch = await Promise.all(keys.slice(start, start + 4).map(async (key) => {
+      if (!key) return null;
+      const url = await signStorageObject(env, key, "HEAD", 60);
+      if (!url) return null;
+      const result = await fetch(url, { method: "HEAD", redirect: "manual", signal: AbortSignal.timeout(8000) }).catch(() => null);
+      if (!result || (result.status !== 200 && result.status !== 404)) return null;
+      return result.ok && result.headers.get("content-type") === "video/mp4"
+        && isValidVideoSize(Number(result.headers.get("content-length")));
+    }));
+    if (batch.includes(null)) return json({ message: "Не удалось проверить закрытое хранилище." }, 503, headers);
+    batch.forEach((valid, index) => { if (!valid) invalid.push(start + index + 1); });
+  }
+  return invalid.length
+    ? json({ message: `Не найдены или не подходят MP4: ${invalid.join(", ")}.` }, 422, headers)
+    : json({ verified: keys.length }, 200, headers);
+}
+
 async function playbackVideo(request: Request, env: Env, headers: HeadersInit) {
   const authUser = await verifyFirebaseUser(request, env);
   if (!authUser?.localId || authUser.disabled) return json({ message: "Требуется вход." }, 401, headers);
@@ -753,6 +791,7 @@ async function playbackVideo(request: Request, env: Env, headers: HeadersInit) {
   const material = document ? decodeFields(document.fields) : null;
   const key = videoObjectKey(material?.url);
   if (!material || material.type !== "video" || !key) return denied();
+  if (profile?.trainingRole === "EXTERNAL" && (await readProgramContent(env, token)).materials.has(id)) return denied();
 
   if (!isAdmin) {
     if (material.archived === true) return denied();
@@ -776,12 +815,115 @@ async function playbackVideo(request: Request, env: Env, headers: HeadersInit) {
   }
 
   const remaining = profile?.trainingRole === "EXTERNAL"
-    ? Math.floor((Number(profile.accessExpiresAtMs) - Date.now()) / 1000)
+    && typeof profile.accessExpiresAtMs === "number"
+    ? Math.floor((profile.accessExpiresAtMs - Date.now()) / 1000)
     : 900;
   const expiresIn = Math.min(900, remaining);
   if (expiresIn < 1) return denied();
   const url = await signVideo(env, key, "GET", expiresIn);
   return url ? json({ url }, 200, headers) : json({ message: "Видеохранилище ещё не подключено." }, 503, headers);
+}
+
+async function programBatch(env: Env, token: string, paths: string[], mask?: string[]) {
+  const root = `projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents`;
+  if (paths.length > 1200) throw new Error("Program document limit exceeded.");
+  const result = new Map<string, Record<string, unknown>>();
+  for (let offset = 0; offset < paths.length; offset += 100) {
+    const response = await fetch(`https://firestore.googleapis.com/v1/${root}:batchGet`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        documents: paths.slice(offset, offset + 100).map((path) => root + "/" + path),
+        ...(mask ? { mask: { fieldPaths: mask } } : {}),
+      }),
+    });
+    if (!response.ok) throw new Error(`Program documents unavailable: ${response.status}`);
+    const body = (await response.text()).trim();
+    const records: Array<{ found?: FirestoreDocument }> = !body ? [] : body.startsWith("[")
+      ? JSON.parse(body) : body.split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line));
+    for (const { found } of records) {
+      if (found) result.set(documentId(found), decodeFields(found.fields));
+    }
+  }
+  return result;
+}
+
+async function readPrograms(env: Env, token: string) {
+  const results: Array<{ id: string; data: Record<string, unknown> }> = [];
+  let cursor = "";
+  do {
+    const page = await readFirestorePage(env, token, "programs", cursor, 100);
+    for (const record of page.documents ?? []) {
+      results.push({ id: documentId(record), data: decodeFields(record.fields) });
+    }
+    cursor = page.nextPageToken ?? "";
+    if (cursor && results.length >= 1000) throw new Error("Program listing limit exceeded.");
+  } while (cursor);
+  return results;
+}
+
+async function readProgramContent(env: Env, token: string) {
+  return publishedProgramContent((await readPrograms(env, token)).map(({ data }) => data),
+    async (ids) => [...(await programBatch(env, token, ids.map((id) => `tracks/${id}`), ["materialIds"])).values()]);
+}
+
+function matchesProgress(record: Record<string, unknown> | undefined, uid: string, materialId: string) {
+  return record?.userId === uid && record?.materialId === materialId;
+}
+
+async function completeProgramLesson(env: Env, token: string, uid: string, materialId: string, title: string) {
+  const id = `${uid}_${materialId}`;
+  const root = `https://firestore.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents`;
+  const url = new URL(`${root}/learningProgress`);
+  url.searchParams.set("documentId", id);
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify({ fields: {
+      userId: { stringValue: uid },
+      materialId: { stringValue: materialId },
+      materialTitle: { stringValue: title },
+      completedAt: { timestampValue: new Date().toISOString() },
+    } }),
+  });
+  if (!response.ok) {
+    if (response.status === 409) {
+      const existing = await readFirestoreDocument(env, token, "learningProgress", id);
+      if (existing && matchesProgress(decodeFields(existing.fields), uid, materialId)) return;
+    }
+    throw new Error(`Firestore program completion failed: ${response.status}`);
+  }
+  await syncSavedProgress(env, await response.json() as FirestoreDocument, uid);
+}
+
+async function programs(request: Request, env: Env, headers: HeadersInit) {
+  const user = await verifyFirebaseUser(request, env);
+  if (!user?.localId || user.disabled || !validProgramId(user.localId)) {
+    return json({ message: "Требуется вход." }, 401, headers);
+  }
+  const input = await request.json<Record<string, unknown>>().catch(() => null);
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    return json({ message: "Некорректный запрос." }, 400, headers);
+  }
+  const token = await firestoreToken(env);
+  const profile = await readFirestoreDocument(env, token, "accessUsers", user.localId);
+  const uid = user.localId;
+  const result = await programResponse(input, profile ? decodeFields(profile.fields) : null, {
+    listPrograms: () => readPrograms(env, token),
+    readMany: (collection, ids) => programBatch(env, token, ids.map((id) => `${collection}/${id}`),
+      collection === "materials" && (input.action === "overview" || input.action === "open")
+        ? ["title", "archived", "type", "audience"] : undefined),
+    async readGrants(programId) {
+      return (await programBatch(env, token, [`programAccess/${uid}/programs/${programId}`])).get(programId)?.grants;
+    },
+    async readCompleted(materialIds) {
+      const records = await programBatch(env, token, materialIds.map((id) => `learningProgress/${uid}_${id}`), ["userId", "materialId"]);
+      return new Set(materialIds.filter((id) => matchesProgress(records.get(`${uid}_${id}`), uid, id)));
+    },
+    complete: (materialId, title) => completeProgramLesson(env, token, uid, materialId, title),
+    sign: (key, expiresIn) => signVideo(env, key, "GET", expiresIn),
+  });
+  return json(result.body, result.status, headers);
 }
 
 async function catalog(request: Request, env: Env, headers: HeadersInit) {
@@ -812,13 +954,16 @@ async function catalog(request: Request, env: Env, headers: HeadersInit) {
   };
   const visible = (item: Record<string, unknown>) => isAdmin ||
     (item.archived !== true && canAccessContent(item.audience, user, activeGroupIds));
+  const programContent = user.trainingRole === "EXTERNAL" && !isAdmin
+    ? await readProgramContent(env, await firestoreToken(env)) : null;
   const materials = materialRows.results
     .map((row) => parseData(row.data_json, row.id))
-    .filter(visible);
+    .filter((item) => !programContent?.materials.has(item.id) && visible(item));
   const materialIds = new Set(materials.map((item) => item.id));
   const tracks = trackRows.results
     .map((row) => parseData(row.data_json, row.id))
-    .filter((item) => visible(item) && stringList(item.materialIds).every((id) => materialIds.has(id)));
+    .filter((item) => !programContent?.tracks.has(item.id) && visible(item) &&
+      stringList(item.materialIds).every((id) => materialIds.has(id)));
   return json(
     { materials, tracks },
     200,
@@ -849,6 +994,9 @@ export default {
       if (request.method === "GET" && url.pathname === "/v1/catalog") {
         return await catalog(request, env, headers);
       }
+      if (request.method === "POST" && url.pathname === "/v1/programs") {
+        return await programs(request, env, { ...headers, "cache-control": "private, no-store" });
+      }
       if (request.method === "GET" && url.pathname.startsWith("/covers/")) {
         return await serveCover(url.pathname, env);
       }
@@ -863,6 +1011,9 @@ export default {
       }
       if (request.method === "POST" && url.pathname === "/admin/video-upload") {
         return await uploadVideo(request, env, { ...headers, "cache-control": "private, no-store" });
+      }
+      if (request.method === "POST" && url.pathname === "/admin/video-verify-objects") {
+        return await verifyStoredVideos(request, env, { ...headers, "cache-control": "private, no-store" });
       }
       if (request.method === "POST" && url.pathname === "/v1/video-playback") {
         return await playbackVideo(request, env, { ...headers, "cache-control": "private, no-store" });

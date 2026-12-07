@@ -20,3 +20,17 @@ export function getYouTubeEmbedUrl(url: string) {
 
   return url;
 }
+
+export function withEmbedAutoplay(url: string) {
+  try {
+    const source = new URL(url);
+    const youtube = ["www.youtube.com", "youtube.com", "www.youtube-nocookie.com"].includes(source.hostname) &&
+      source.pathname.startsWith("/embed/");
+    const vimeo = source.hostname === "player.vimeo.com" && source.pathname.startsWith("/video/");
+    if (source.protocol !== "https:" || (!youtube && !vimeo)) return url;
+    source.searchParams.set("autoplay", "1");
+    return source.href;
+  } catch {
+    return url;
+  }
+}

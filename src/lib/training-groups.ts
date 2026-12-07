@@ -6,12 +6,12 @@ export function officeGroupId(officeId: string) {
   return `office_${Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
 }
 
-export function belongsToGroup(user: Pick<AccessUser, "groupIds" | "officeIds">, group: TrainingGroup) {
+export function belongsToGroup(user: Pick<AccessUser, "groupIds" | "officeIds" | "trainingRole">, group: TrainingGroup) {
   return Boolean(user.groupIds?.includes(group.id) ||
-    (group.kind === "office" && group.officeId && user.officeIds?.includes(group.officeId)));
+    (user.trainingRole !== "EXTERNAL" && group.kind === "office" && group.officeId && user.officeIds?.includes(group.officeId)));
 }
 
-export function assignedGroupContent(user: Pick<AccessUser, "groupIds" | "officeIds">, groups: TrainingGroup[]) {
+export function assignedGroupContent(user: Pick<AccessUser, "groupIds" | "officeIds" | "trainingRole">, groups: TrainingGroup[]) {
   const assigned = groups.filter((group) => !group.archived && belongsToGroup(user, group));
   return {
     groups: assigned,

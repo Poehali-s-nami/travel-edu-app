@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { audienceGroupIds, canAccessContent } from "@/lib/content-access";
 import { hasCurrentAccess } from "@/lib/access-expiry";
 import { officeGroupId } from "@/lib/training-groups";
+import { publishedProgramContent } from "@/lib/program-blocks";
 
 export const runtime = "edge";
 
@@ -145,9 +146,20 @@ export async function GET(request: NextRequest) {
       groupDocuments[index] && decodeFields(groupDocuments[index]?.fields).archived !== true));
     const visible = (item: Record<string, unknown>) => isAdmin ||
       (item.archived !== true && canAccessContent(item.audience, user, activeGroupIds));
-    const materials = allMaterials.filter(visible);
+    const programContent = user.trainingRole === "EXTERNAL"
+      ? await publishedProgramContent(await listDocuments(token, "programs"), async (ids) => {
+        if (ids.length > 1200) throw new Error("Program track limit exceeded.");
+        const tracks: Record<string, unknown>[] = [];
+        for (let offset = 0; offset < ids.length; offset += 20) {
+          const records = await Promise.all(ids.slice(offset, offset + 20).map((id) =>
+            getDocument(token, `tracks/${encodeURIComponent(id)}`)));
+          for (const document of records) if (document) tracks.push(decodeFields(document.fields));
+        }
+        return tracks;
+      }) : null;
+    const materials = allMaterials.filter((item) => !programContent?.materials.has(item.id) && visible(item));
     const materialIds = new Set(materials.map((item) => item.id));
-    const tracks = allTracks.filter((track) => visible(track) &&
+    const tracks = allTracks.filter((track) => !programContent?.tracks.has(track.id) && visible(track) &&
       strings(track.materialIds).every((id) => materialIds.has(id)));
     return NextResponse.json({ materials, tracks }, { headers: { "cache-control": "private, no-store", vary: "Authorization" } });
   } catch (error) {

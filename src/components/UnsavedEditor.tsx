@@ -62,7 +62,10 @@ export function useEditorNavigation() {
   return context.navigate;
 }
 
-export function useEditorDraft(value: unknown, persist: () => Promise<boolean>, discard: () => void, resetValue?: unknown) {
+export function useEditorDraft(
+  value: unknown, persist: () => Promise<boolean>, discard: () => void, resetValue?: unknown,
+  options?: { persistedValue: unknown; enabled?: boolean },
+) {
   const context = useContext(Context);
   if (!context) throw new Error("Missing UnsavedEditorProvider");
   const signature = JSON.stringify(value);
@@ -81,6 +84,9 @@ export function useEditorDraft(value: unknown, persist: () => Promise<boolean>, 
     })();
     return inflight.current;
   }, [persist, resetValue, signature]);
-  useEffect(() => context.register({ dirty: signature !== baseline, save, discard }), [context, signature, baseline, save, discard]);
+  const savedSignature = options ? JSON.stringify(options.persistedValue) : baseline;
+  const enabled = options?.enabled !== false;
+  useEffect(() => enabled ? context.register({ dirty: signature !== savedSignature, save, discard }) : undefined,
+    [context, enabled, signature, savedSignature, save, discard]);
   return save;
 }

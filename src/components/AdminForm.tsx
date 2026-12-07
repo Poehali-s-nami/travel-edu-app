@@ -17,6 +17,7 @@ import {
   collection,
   doc,
   getDoc,
+  getDocs,
   limit,
   onSnapshot,
   orderBy,
@@ -25,6 +26,7 @@ import {
   setDoc,
   Timestamp,
   updateDoc,
+  where,
   writeBatch,
   type Firestore,
   type WriteBatch
@@ -62,12 +64,14 @@ import { categoryKey, formatDate, normalizeCategory, uniqueSorted, videoFormat, 
 import { TrackInfoEditor } from "@/components/TrackInfoEditor";
 import { CoverField } from "@/components/CoverField";
 import { VideoSourceField } from "@/components/VideoSourceField";
+import { PrivateTrackImport } from "@/components/PrivateTrackImport";
 import { validVideoSource, videoSourceOf, type VideoSource } from "@/lib/video-reference";
 import { courseAccessDate, courseAccessEnd, hasCurrentAccess } from "@/lib/access-expiry";
 import { TrackPreview } from "@/components/TrackPreview";
 import { TrackMaterialPicker } from "@/components/TrackMaterialPicker";
 import { AdminListSearch, matchesAdminSearch } from "@/components/AdminListSearch";
 import { TrainingGroupsWorkspace } from "@/components/TrainingGroupsWorkspace";
+import { ProgramsWorkspace } from "@/components/ProgramsWorkspace";
 import { AUDIENCE_ROLES } from "@/lib/content-access";
 import { syncD1Documents } from "@/lib/d1-admin-sync";
 import {
@@ -121,7 +125,7 @@ type AdminFormProps = {
   tracks: LearningTrack[];
 };
 
-type AddMode = "menu" | "webinar" | "knowledge" | "track";
+type AddMode = "menu" | "webinar" | "knowledge" | "track" | "private-import";
 type ArchiveMode = "webinars" | "knowledge" | "tracks";
 type ArchiveFilter = "active" | "archived" | "all";
 
@@ -474,6 +478,17 @@ function buildImportPreview(fileName: string, rows: unknown[][]): ImportPreview 
     grouped.set(normalizedId, importUser);
   }
   const validUsers = [...grouped].filter(([key]) => !conflictingKeys.has(key)).map(([, user]) => user);
+  if (hasStableIds) {
+    const matchedById = new Map(validUsers.map((user) => [user.crmId, user]));
+    for (const row of users) {
+      if (row.login || !row.crmId) continue;
+      const matched = matchedById.get(row.crmId);
+      if (!matched) continue;
+      for (const type of row.crmUserTypes) {
+        if (!matched.crmUserTypes.includes(type)) matched.crmUserTypes.push(type);
+      }
+    }
+  }
   const importedIds = new Set(validUsers.map((user) => user.crmId));
   const manualGroups = new Map<string, { crmId: string; displayName: string; crmUserTypes: string[]; accessStates: Set<boolean> }>();
   for (const user of users) {
@@ -533,7 +548,7 @@ function AdminWorkspace({
   const [loginPassword, setLoginPassword] = useState("");
   const [message, setMessage] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [section, setSection] = useState<"add" | "archive" | "users" | "groups">("add");
+  const [section, setSection] = useState<"add" | "archive" | "users" | "groups" | "programs">("add");
   const [addMode, setAddMode] = useState<AddMode>("menu");
   const [archiveMode, setArchiveMode] = useState<ArchiveMode>("webinars");
   const [archiveFilter, setArchiveFilter] = useState<ArchiveFilter>("active");
@@ -572,7 +587,8 @@ function AdminWorkspace({
 
               return {
                 id: userDoc.id,
-                crmId: data.trainingRole === "EXTERNAL" ? undefined : data.crmId ?? userDoc.id,
+                crmId: data.trainingRole === "EXTERNAL" ? data.crmId || undefined : data.crmId ?? userDoc.id,
+                crmStudent: data.crmStudent === true,
                 accessExpiresAtMs: data.accessExpiresAtMs,
                 login: data.login ?? "",
                 normalizedLogin: data.normalizedLogin ?? "",
@@ -1059,19 +1075,25 @@ function AdminWorkspace({
     const external = manualUserForm.trainingRole === "EXTERNAL";
     const expiresAt = courseAccessEnd(manualUserForm.accessUntil);
     const crmId = manualUserForm.crmId.trim();
+    const crmStudent = external && Boolean(crmId);
     const login = manualUserForm.login.trim() || manualUserForm.displayName.trim();
     const displayName = manualUserForm.displayName.trim() || login;
     const accessCode = manualUserForm.accessCode.trim();
 
     if ((!external && !crmId) || !login || !manualUserForm.trainingRole || !PERSONAL_PASSWORD_PATTERN.test(accessCode)) {
       setMessage(
-        "Заполните CRM ID, логин/ФИО, учебную роль и первоначальный пароль: минимум 6 символов, буква и цифра."
+        external ? "Проверьте логин и первоначальный пароль: минимум 6 символов, буква и цифра."
+          : "Заполните CRM ID, логин/ФИО, учебную роль и первоначальный пароль: минимум 6 символов, буква и цифра."
       );
       return;
     }
     if (external && (!manualUserForm.login.trim() || !manualUserForm.displayName.trim() ||
-        !manualUserForm.email.trim() || !(expiresAt > Date.now()))) {
-      setMessage("Для внешнего ученика заполните логин, имя, почту и действующий срок доступа.");
+        !manualUserForm.email.trim() || ((!crmStudent || manualUserForm.accessUntil) && !(expiresAt > Date.now())))) {
+      setMessage("Для внешнего ученика заполните логин и контактные данные. Без CRM ID укажите действующий срок доступа.");
+      return;
+    }
+    if (crmStudent && /^0+$/.test(crmId)) {
+      setMessage("Укажите настоящий CRM ID студента или оставьте поле пустым.");
       return;
     }
     if (manualUserForm.groupIds.some((id) => !trainingGroups.some((group) => group.id === id && !group.archived))) {
@@ -1084,6 +1106,13 @@ function AdminWorkspace({
     setMessage("");
 
     try {
+      if (crmStudent) {
+        const linked = await getDocs(query(collection(db, "accessUsers"), where("crmId", "==", crmId), limit(1)));
+        if (!linked.empty) {
+          setMessage("Этот CRM ID уже связан с аккаунтом. Откройте существующую карточку пользователя.");
+          return;
+        }
+      }
       const authEmail = await loginToFirebaseEmail(login);
       const credential = await createUserWithEmailAndPassword(
         temporary.auth,
@@ -1098,7 +1127,8 @@ function AdminWorkspace({
       await setDoc(
         doc(db, "accessUsers", credential.user.uid),
         {
-          ...(external ? { accessExpiresAtMs: expiresAt } : { crmId }),
+          ...(crmId ? { crmId } : {}),
+          ...(external ? { crmStudent, accessExpiresAtMs: Number.isFinite(expiresAt) ? expiresAt : null } : {}),
           login,
           normalizedLogin: normalizeLogin(login),
           displayName,
@@ -1573,6 +1603,12 @@ function AdminWorkspace({
                     setSelectedEntityId(null);
                   })}
                 />
+                <PillButton
+                  active={section === "programs"}
+                  icon={<FolderOpen size={16} />}
+                  label="Программы"
+                  onClick={() => navigate(() => setSection("programs"))}
+                />
               </div>
 
               {section === "add" ? (
@@ -1596,7 +1632,16 @@ function AdminWorkspace({
                       description="PDF, документ, таблица или презентация."
                       onClick={() => chooseAddMode("knowledge")}
                     />
+                    <AddChoice
+                      icon={<FileSpreadsheet size={28} />}
+                      title="Импорт в скрытый трек"
+                      description="Добавить пакет готовых материалов."
+                      onClick={() => chooseAddMode("private-import")}
+                    />
                   </div>
+                ) : addMode === "private-import" ? (
+                  db && user ? <PrivateTrackImport db={db} user={user} tracks={tracks}
+                    onBack={() => setAddMode("menu")} /> : null
                 ) : addMode === "track" ? (
                   <TrackCreateForm
                     form={trackForm}
@@ -1648,6 +1693,8 @@ function AdminWorkspace({
                   onUpdateTrack={updateTrack}
                   onDelete={deleteEntity}
                 />
+              ) : section === "programs" ? (
+                db ? <ProgramsWorkspace db={db} tracks={tracks} groups={trainingGroups} users={accessUsers} materials={materials} /> : null
               ) : section === "groups" ? (
                 <TrainingGroupsWorkspace
                   groups={trainingGroups}
@@ -1789,7 +1836,7 @@ function MaterialCreateForm({
   onFormChange,
   onSubmit
 }: {
-  mode: Exclude<AddMode, "menu" | "track">;
+  mode: Extract<AddMode, "webinar" | "knowledge">;
   form: typeof initialMaterialForm;
   groups: TrainingGroup[];
   allTopicOptions: string[];
@@ -1956,7 +2003,7 @@ function MaterialCreateForm({
             </label>
           </>
         ) : null}
-        <CoverField label="Обложка" value={form.coverUrl} onBusy={setCoverUploading}
+        <CoverField label={mode === "webinar" ? "Обложка видео" : "Обложка"} value={form.coverUrl} onBusy={setCoverUploading}
           onChange={(coverUrl) => onFormChange({ ...latestForm.current, coverUrl })} />
         {isWebinar ? <h3 className="text-sm font-semibold text-slate-900 md:col-span-2">Публикация</h3> : null}
         <label className="flex items-center gap-2 text-sm text-slate-700 md:col-span-2">
@@ -2087,18 +2134,18 @@ function ManualUserCreateForm({
           Добавить пользователя вручную
         </h3>
         <p className="max-w-3xl text-sm leading-6 text-slate-500">
-          Для сотрудника укажите CRM ID, для ученика выберите роль «Внешний».
+          Для ученика выберите роль «Внешний».
         </p>
       </div>
 
       <div className="mt-5 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-        {form.trainingRole !== "EXTERNAL" && <TextField
-          label="CRM ID пользователя"
+        <TextField
+          label={form.trainingRole === "EXTERNAL" ? "CRM ID студента (если есть)" : "CRM ID пользователя"}
           value={form.crmId}
           placeholder="Из карточки сотрудника, не ID офиса"
           onChange={(value) => onFormChange({ ...form, crmId: value })}
-          required
-        />}
+          required={form.trainingRole !== "EXTERNAL"}
+        />
         <TextField
           label="Логин или ФИО для входа"
           value={form.login}
@@ -2150,7 +2197,7 @@ function ManualUserCreateForm({
           required={form.trainingRole === "EXTERNAL"}
         />
         {form.trainingRole === "EXTERNAL" ? <TextField label="Доступ до (включительно, Казахстан)"
-          type="date" value={form.accessUntil} required
+          type="date" value={form.accessUntil} required={!form.crmId.trim()}
           onChange={(value) => onFormChange({ ...form, accessUntil: value })} /> : <TextField
           label="Телефон"
           value={form.phone}
@@ -2767,6 +2814,7 @@ function UserEditor({
   const [phone, setPhone] = useState(accessUser.phone ?? "");
   const external = accessUser.trainingRole === "EXTERNAL";
   const [accessUntil, setAccessUntil] = useState(() => courseAccessDate(accessUser.accessExpiresAtMs));
+  const expiryValue = accessUser.crmStudent && !accessUntil ? null : courseAccessEnd(accessUntil);
   const [temporaryPassword, setTemporaryPassword] = useState("");
   const [resetMessage, setResetMessage] = useState("");
   const [resetting, setResetting] = useState(false);
@@ -2984,10 +3032,10 @@ function UserEditor({
       <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-5">
         <button
           type="button"
-          disabled={external && !Number.isFinite(courseAccessEnd(accessUntil))}
+          disabled={external && expiryValue !== null && !Number.isFinite(expiryValue)}
           onClick={() =>
             void onUpdate(accessUser.id, {
-              ...(external ? { accessExpiresAtMs: courseAccessEnd(accessUntil) } : {}),
+              ...(external ? { accessExpiresAtMs: expiryValue } : {}),
               displayName,
               office,
               email,
@@ -3338,7 +3386,7 @@ function MaterialEditor({
           value={testUrl}
           onChange={setTestUrl}
         />
-        <CoverField label="Обложка" value={coverUrl} onChange={setCoverUrl} onBusy={setCoverUploading} />
+        <CoverField label={material.type === "video" ? "Обложка видео" : "Обложка"} value={coverUrl} onChange={setCoverUrl} onBusy={setCoverUploading} />
         {material.tab === "webinars" ? <CategoryPicker value={category} options={allTopicOptions}
           onChange={setCategory} onAdd={onAddCategory} /> : <TextField label="Темы" value={category} onChange={setCategory} />}
         <TextField label="Теги" value={tags} onChange={setTags} />

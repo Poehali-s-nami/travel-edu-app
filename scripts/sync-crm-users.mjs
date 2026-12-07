@@ -46,7 +46,7 @@ Notes:
   id is required. If login is empty, the import uses the user's full name as the login.
   If a folder is passed, the newest XLSX/CSV/TSV file in that folder is used.
   --dry-run checks the legacy export without writing anything to Firebase.
-  Multi-office exports with ID офиса and Доступ в CRM are imported only through the admin UI.
+  Exports with CRM user types or multi-office access are imported only through the admin UI.
   --archive-missing disables users that are absent from the new CRM export.
   Blocked users from the export are skipped and are not created in Firebase.
 `);
@@ -286,8 +286,9 @@ const headerRowIndex = findHeaderRowIndex(rows);
 const headers = (rows[headerRowIndex] ?? []).map(normalizeHeader);
 const isMultiOfficeReport = headers.includes(normalizeHeader("ID офиса")) &&
   headers.includes(normalizeHeader("Доступ в CRM"));
-if (isMultiOfficeReport && !dryRun) {
-  throw new Error("Многоофисную CRM-выгрузку импортируйте через админку PSN Hub: старый CLI пропускает дополнительные офисы.");
+const requiresAdminImport = isMultiOfficeReport || headers.includes(normalizeHeader("Тип пользователя"));
+if (requiresAdminImport && !dryRun) {
+  throw new Error("Эту CRM-выгрузку импортируйте через админку PSN Hub: старый CLI не учитывает роли и дополнительные офисы.");
 }
 const records = rows.slice(headerRowIndex + 1).map((values) =>
   Object.fromEntries(headers.map((header, index) => [header, values[index] ?? ""]))
@@ -342,8 +343,8 @@ function extractUserRecord(record, rowNumber) {
 }
 
 if (dryRun) {
-  if (isMultiOfficeReport) {
-    console.log("Это многоофисная выгрузка. Предпросмотр и импорт доступны в админке PSN Hub; старый CLI не применяется.");
+  if (requiresAdminImport) {
+    console.log("Предпросмотр и импорт этой CRM-выгрузки доступны в админке PSN Hub; старый CLI не применяется.");
     process.exit(0);
   }
   const users = records.map((record, index) =>

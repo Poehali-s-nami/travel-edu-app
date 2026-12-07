@@ -13,7 +13,7 @@ export function signVideo(env: VideoStorageEnv, key: string, method: "GET" | "PU
 }
 
 export async function signStorageObject(
-  env: VideoStorageEnv, key: string, method: "GET" | "PUT", expiresIn: number, upload?: { size: number; mime: string }
+  env: VideoStorageEnv, key: string, method: "GET" | "PUT" | "HEAD", expiresIn: number, upload?: { size: number; mime: string }
 ) {
   const { VIDEO_BUCKET: bucket, VIDEO_REGION: region, VIDEO_HETZNER_ACCESS_KEY: accessKeyId, VIDEO_HETZNER_SECRET_KEY: secretAccessKey } = env;
   if (!bucket || !/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(bucket) ||
