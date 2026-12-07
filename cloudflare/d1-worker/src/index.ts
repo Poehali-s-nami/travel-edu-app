@@ -740,6 +740,30 @@ async function uploadVideo(request: Request, env: Env, headers: HeadersInit) {
   return json({ url, reference: `hetzner:${key}` }, 200, headers);
 }
 
+async function verifyStoredVideo(env: Env, key: string) {
+  const url = await signStorageObject(env, key, "HEAD", 60);
+  if (!url) return null;
+  const head = await fetch(url, { method: "HEAD", redirect: "manual", signal: AbortSignal.timeout(8000) }).catch(() => null);
+  if (head?.status === 404) return false;
+  if (head?.status === 200) {
+    return head.headers.get("content-type") === "video/mp4" &&
+      isValidVideoSize(Number(head.headers.get("content-length")));
+  }
+
+  // Some storage gateways reject signed HEAD. Do not read the full object if Range is ignored.
+  const rangeUrl = await signStorageObject(env, key, "GET", 60);
+  if (!rangeUrl) return null;
+  const range = await fetch(rangeUrl, {
+    headers: { range: "bytes=0-0" }, redirect: "manual", signal: AbortSignal.timeout(8000),
+  }).catch(() => null);
+  if (!range) return null;
+  void range.body?.cancel().catch(() => {});
+  if (range.status === 404) return false;
+  if (range.status !== 206) return null;
+  const total = /^bytes 0-0\/([1-9]\d*)$/i.exec(range.headers.get("content-range") ?? "")?.[1];
+  return range.headers.get("content-type") === "video/mp4" && isValidVideoSize(Number(total));
+}
+
 async function verifyStoredVideos(request: Request, env: Env, headers: HeadersInit) {
   if (!await verifyAdmin(request, env)) return json({ message: "Требуется доступ администратора." }, 403, headers);
   const input = await request.json().catch(() => null) as { references?: unknown } | null;
@@ -753,15 +777,7 @@ async function verifyStoredVideos(request: Request, env: Env, headers: HeadersIn
   }
   const invalid: number[] = [];
   for (let start = 0; start < keys.length; start += 4) {
-    const batch = await Promise.all(keys.slice(start, start + 4).map(async (key) => {
-      if (!key) return null;
-      const url = await signStorageObject(env, key, "HEAD", 60);
-      if (!url) return null;
-      const result = await fetch(url, { method: "HEAD", redirect: "manual", signal: AbortSignal.timeout(8000) }).catch(() => null);
-      if (!result || (result.status !== 200 && result.status !== 404)) return null;
-      return result.ok && result.headers.get("content-type") === "video/mp4"
-        && isValidVideoSize(Number(result.headers.get("content-length")));
-    }));
+    const batch = await Promise.all(keys.slice(start, start + 4).map((key) => key ? verifyStoredVideo(env, key) : null));
     if (batch.includes(null)) return json({ message: "Не удалось проверить закрытое хранилище." }, 503, headers);
     batch.forEach((valid, index) => { if (!valid) invalid.push(start + index + 1); });
   }

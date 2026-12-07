@@ -94,6 +94,8 @@ test("stored video verification is admin only, checks metadata, and never return
   const reference = "hetzner:lessons/12345678-abcd-4321-8888-123456789abc.mp4";
   let storageCalls = 0;
   let storageStatus = 200;
+  let rangeStatus = 307;
+  let rangeSize = 42;
   let mime = "video/mp4";
   t.mock.method(globalThis, "fetch", async (input, init) => {
     const url = new URL(input);
@@ -105,8 +107,13 @@ test("stored video verification is admin only, checks metadata, and never return
     assert.equal(url.hostname, "psnhub-video-fixture.fsn1.your-objectstorage.com");
     assert.equal(url.pathname, "/" + reference.slice("hetzner:".length));
     assert.ok(url.searchParams.has("X-Amz-Signature"));
-    assert.equal(init.method, "HEAD");
     assert.equal(init.redirect, "manual");
+    if (init.method !== "HEAD") {
+      assert.equal(init.headers.range, "bytes=0-0");
+      return new Response(null, { status: rangeStatus, headers: {
+        "content-type": mime, "content-range": "bytes 0-0/" + rangeSize,
+      } });
+    }
     return new Response(null, { status: storageStatus, headers: { "content-type": mime, "content-length": "42" } });
   });
   const verify = (references, token = "admin") => worker.fetch(new Request(origin + "/admin/video-verify-objects", {
@@ -126,6 +133,13 @@ test("stored video verification is admin only, checks metadata, and never return
   storageStatus = 404;
   assert.equal((await verify([reference])).status, 422);
   storageStatus = 307;
+  assert.equal((await verify([reference])).status, 503);
+  mime = "video/mp4";
+  rangeStatus = 206;
+  assert.deepEqual(await (await verify([reference])).json(), { verified: 1 });
+  rangeSize = 5_000_000_001;
+  assert.equal((await verify([reference])).status, 422);
+  rangeStatus = 200;
   assert.equal((await verify([reference])).status, 503);
 });
 
