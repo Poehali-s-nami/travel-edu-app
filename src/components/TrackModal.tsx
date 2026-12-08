@@ -1,7 +1,7 @@
 "use client";
 
-import { CheckCircle2, ExternalLink, FileText, Info, LockKeyhole, Share2, X } from "lucide-react";
-import { getTrackEntries } from "@/lib/track-content";
+import { ExternalLink, LockKeyhole, Share2, X } from "lucide-react";
+import { TrackLessonList } from "@/components/TrackLessonList";
 import type { LearningTrack, Material } from "@/types/material";
 
 type TrackModalProps = {
@@ -36,8 +36,9 @@ export function TrackModal({
     return null;
   }
 
+  const byId = new Map(materials.map((material) => [material.id, material]));
   const orderedMaterials = track.materialIds
-    .map((id) => materials.find((material) => material.id === id))
+    .map((id) => byId.get(id))
     .filter((material): material is Material => Boolean(material));
   const completedCount = orderedMaterials.filter((material) =>
     completedMaterialIds.has(material.id)
@@ -76,65 +77,8 @@ export function TrackModal({
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto p-3 sm:p-5">
-          <div className="space-y-3">
-            {getTrackEntries(track, materials).map((entry) => {
-              if (entry.kind === "info") {
-                return (
-                  <aside key={`info-${entry.block.id}`} className="flex gap-3 rounded-lg border border-orange-200 bg-orange-50 p-4">
-                    <Info size={24} className="shrink-0 text-orange-600" />
-                    <div className="min-w-0 flex-1 break-words">
-                      <h3 className="text-sm font-semibold text-slate-950">{entry.block.title}</h3>
-                      <p className="mt-1 whitespace-pre-wrap text-sm leading-6 text-slate-600">
-                        {entry.block.text.split(/(https?:\/\/[^\s<>]+)/g).map((part, index) =>
-                          /^https?:\/\//.test(part) ? (
-                            <a key={index} href={part} target="_blank" rel="noopener noreferrer" className="break-all text-orange-700 underline">{part}</a>
-                          ) : part
-                        )}
-                      </p>
-                    </div>
-                  </aside>
-                );
-              }
-              const { material } = entry;
-              const index = orderedMaterials.findIndex((item) => item.id === material.id);
-              const isCompleted = completedMaterialIds.has(material.id);
-
-              return (
-                <button
-                  key={material.id}
-                  type="button"
-                  onClick={() => onOpenMaterial(material)}
-                  className={`flex w-full items-start gap-3 rounded-lg border p-3 text-left transition hover:border-[#ea6a00]/30 hover:bg-orange-50 sm:gap-4 sm:p-4 ${
-                    material.type === "file"
-                      ? `border-orange-200 bg-orange-50 ${isCompleted ? "opacity-75" : ""}`
-                      : isCompleted
-                        ? "border-emerald-100 bg-emerald-50/50 opacity-75 saturate-50"
-                        : "border-slate-200 bg-white"
-                  }`}
-                >
-                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#ea6a00] text-sm font-semibold text-white">
-                    {index + 1}
-                  </span>
-                  {material.type === "file" ? <FileText size={28} className="shrink-0 text-orange-500" /> : null}
-                  <span className="min-w-0 flex-1">
-                    {material.type === "file" ? <span className="mb-1 block text-xs font-medium text-orange-700">Материал для скачивания</span> : null}
-                    <span className="block break-words text-sm font-semibold text-slate-950 sm:line-clamp-2">
-                      {material.title}
-                    </span>
-                    <span className="mt-1 block break-words text-sm leading-6 text-slate-500 sm:line-clamp-2">
-                      {material.description}
-                    </span>
-                  </span>
-                  {isCompleted ? (
-                    <span className="hidden shrink-0 items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700 ring-1 ring-emerald-100 sm:inline-flex">
-                      <CheckCircle2 size={14} />
-                      Изучено
-                    </span>
-                  ) : null}
-                </button>
-              );
-            })}
-          </div>
+          <TrackLessonList materials={orderedMaterials} materialIds={track.materialIds} infoBlocks={track.infoBlocks}
+            completed={completedMaterialIds} onOpen={onOpenMaterial} />
         </div>
 
         <div className="flex shrink-0 flex-col gap-3 border-t border-slate-100 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">

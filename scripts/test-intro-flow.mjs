@@ -88,6 +88,7 @@ test("local Intro flow: CRM import, first login and password change, catalog, ex
   const db = new DatabaseSync(":memory:");
   t.after(() => db.close());
   db.exec(readFileSync(new URL("../cloudflare/d1-worker/migrations/0001_initial.sql", import.meta.url), "utf8"));
+  let beforeD1Batch;
   env.DB = {
     prepare(sql) {
       return {
@@ -97,7 +98,10 @@ test("local Intro flow: CRM import, first login and password change, catalog, ex
         async run() { return db.prepare(sql).run(...this.values); },
       };
     },
-    async batch(statements) { for (const statement of statements) await statement.run(); },
+    async batch(statements) {
+      await beforeD1Batch;
+      for (const statement of statements) await statement.run();
+    },
   };
   const key = "lessons/12345678-abcd-4321-8888-123456789abc.mp4";
   const officeGroup = "office_3432";
@@ -235,7 +239,7 @@ test("local Intro flow: CRM import, first login and password change, catalog, ex
   assert.ok(token);
 
   const catalog = () => worker.fetch(request("/v1/catalog", token), env);
-  const program = (action, details = {}) => worker.fetch(request("/v1/programs", token, { action, programId: "pilot", ...details }), env);
+  const program = (action, details = {}, ctx) => worker.fetch(request("/v1/programs", token, { action, programId: "pilot", ...details }), env, ctx);
   assert.equal((await catalog()).status, 403);
   assert.equal((await program("list")).status, 403);
   const gate = await commands.login(request("/api/access/login-status", token, {}));
@@ -274,9 +278,21 @@ test("local Intro flow: CRM import, first login and password change, catalog, ex
   assert.equal((await program("complete", { ...marketing, materialId: "staff-material" })).status, 403);
   assert.equal((await program("complete", { trackId: "directions", materialId: "office-material" })).status, 403);
   const complete = () => program("complete", marketing);
-  assert.deepEqual(await (await complete()).json(), { materialId: "marketing-video", completed: true });
   const progress = () => db.prepare("SELECT completed_at FROM learning_progress WHERE user_id = ? AND material_id = ?")
     .get(uid, "marketing-video");
+  const background = [];
+  const gateD1 = Promise.withResolvers();
+  beforeD1Batch = gateD1.promise;
+  try {
+    const response = await program("complete", marketing, { waitUntil: (task) => background.push(task) });
+    assert.deepEqual(await response.json(), { materialId: "marketing-video", completed: true });
+    assert.equal(progress(), undefined);
+    assert.equal((await (await loadBlock()).json()).lessons[0].completed, true);
+    assert.equal(background.length, 1);
+  } finally {
+    gateD1.resolve();
+    await Promise.all(background);
+  }
   const saved = progress();
   assert.ok(saved?.completed_at);
   assert.equal((await complete()).status, 200);

@@ -1,6 +1,6 @@
 import { hasCurrentAccess } from "../../../src/lib/access-expiry";
 import { canAccessContent } from "../../../src/lib/content-access";
-import { isProgramLessonAvailable, programBlockDeadline, type ProgramBlock, type ProgramBlockGrant } from "../../../src/lib/program-blocks";
+import { isProgramLessonAvailable, programBlockDeadline, type ProgramBlock, type ProgramBlockContent, type ProgramBlockGrant } from "../../../src/lib/program-blocks";
 import { officeGroupId } from "../../../src/lib/training-groups";
 import { videoObjectKey } from "../../../src/lib/video-reference";
 
@@ -40,26 +40,33 @@ export async function programResponse(input: Row, profile: Row | null, storage: 
     crmStudent: profile.crmStudent === true,
   };
   const memberships = [...new Set([...learner.groupIds, ...learner.officeIds.map(officeGroupId)])];
-  const groups = await storage.readMany("trainingGroups", memberships);
-  const activeGroups = new Set([...groups].filter(([, group]) => group.archived !== true).map(([id]) => id));
-  const canSee = (program: Row) => program.published === true && program.archived !== true &&
+  const groups = async () => new Set([...(await storage.readMany("trainingGroups", memberships))]
+    .filter(([, group]) => group.archived !== true).map(([id]) => id));
+  const canSee = (program: Row, activeGroups: ReadonlySet<string>) => program.published === true && program.archived !== true &&
     Boolean(program.audience) && canAccessContent(program.audience, learner, activeGroups);
   const summary = (id: string, program: Row) => ({
     id, title: plain(program.title), description: plain(program.description), coverUrl: httpsUrl(program.coverUrl),
   });
   if (input.action === "list") {
-    const programs = await storage.listPrograms();
-    return ok({ programs: programs.filter(({ data }) => canSee(data)).map(({ id, data }) => summary(id, data)) });
+    const [programs, activeGroups] = await Promise.all([storage.listPrograms(), groups()]);
+    return ok({ programs: programs.filter(({ data }) => canSee(data, activeGroups)).map(({ id, data }) => summary(id, data)) });
   }
 
   const programId = input.programId;
-  if (!validProgramId(programId)) return denied;
-  const program = (await storage.readMany("programs", [programId])).get(programId);
-  if (!program || !canSee(program) || !Array.isArray(program.blocks) || program.blocks.length > 12) return denied;
+  if (!validProgramId(programId) || !["overview", "open", "lesson", "complete"].includes(plain(input.action))) return denied;
+  const [records, activeGroups] = await Promise.all([storage.readMany("programs", [programId]), groups()]);
+  const program = records.get(programId);
+  if (!program || !canSee(program, activeGroups) || !Array.isArray(program.blocks) || program.blocks.length > 12) return denied;
   const blocks = program.blocks.filter((block): block is ProgramBlock =>
     block && validProgramId(block.trackId) && Boolean(block.audience));
   if (new Set(blocks.map((block) => block.trackId)).size !== blocks.length) return denied;
-  const grants = role === "EXTERNAL" ? await storage.readGrants(programId) : null;
+  const block = blocks.find(({ trackId }) => trackId === input.trackId);
+  const overview = input.action === "overview";
+  if (!overview && (!block || !canAccessContent(block.audience, learner, activeGroups))) return denied;
+  const [tracks, grants] = await Promise.all([
+    storage.readMany("tracks", overview ? blocks.map(({ trackId }) => trackId) : [block!.trackId]),
+    role === "EXTERNAL" ? storage.readGrants(programId) : Promise.resolve(null),
+  ]);
   const access = { ...learner, programBlockGrants: Array.isArray(grants) ? grants as ProgramBlockGrant[] : [] };
   const deadline = (block: ProgramBlock) => programBlockDeadline({
     id: programId, audience: program.audience as ProgramBlock["audience"],
@@ -67,8 +74,7 @@ export async function programResponse(input: Row, profile: Row | null, storage: 
   const visibleLesson = (block: ProgramBlock, id: string, material: Row | undefined): material is Row =>
     isProgramLessonAvailable(block, id, material, learner, activeGroups);
 
-  if (input.action === "overview") {
-    const tracks = await storage.readMany("tracks", blocks.map((block) => block.trackId));
+  if (overview) {
     const materials = await storage.readMany("materials",
       [...new Set([...tracks.values()].flatMap((track) => ids(track.materialIds)))]);
     const teasers = blocks.flatMap((block) => {
@@ -86,21 +92,25 @@ export async function programResponse(input: Row, profile: Row | null, storage: 
     return ok({ program: summary(programId, program), blocks: teasers });
   }
 
-  if (input.action !== "open" && input.action !== "lesson" && input.action !== "complete") return denied;
-  const block = blocks.find(({ trackId }) => trackId === input.trackId);
   if (!block || deadline(block) === null) return denied;
-  const track = (await storage.readMany("tracks", [block.trackId])).get(block.trackId);
+  const track = tracks.get(block.trackId);
   if (!track || track.archived === true) return denied;
   const lessonIds = ids(track.materialIds);
   if (input.action === "open") {
-    const materials = await storage.readMany("materials", lessonIds);
-    const lessons = lessonIds.flatMap((id) => {
+    const [materials, completed] = await Promise.all([storage.readMany("materials", lessonIds), storage.readCompleted(lessonIds)]);
+    const lessons: ProgramBlockContent["lessons"] = lessonIds.flatMap((id) => {
       const material = materials.get(id);
-      return visibleLesson(block, id, material) ? [{ id, title: plain(material.title) }] : [];
+      return visibleLesson(block, id, material) ? [{ id, title: plain(material.title), description: plain(material.description),
+        type: material.type === "file" ? "file" : "video", completed: completed.has(id) }] : [];
     });
-    const completed = await storage.readCompleted(lessons.map(({ id }) => id));
+    const visible = new Set(lessons.map(({ id }) => id));
+    const infoBlocks: ProgramBlockContent["infoBlocks"] = Array.isArray(track.infoBlocks) ? track.infoBlocks.flatMap((note) => {
+      if (!note || typeof note !== "object" || note.enabled !== true || !validProgramId(note.id) ||
+          (note.afterMaterialId !== "" && !visible.has(note.afterMaterialId))) return [];
+      return [{ id: note.id, title: plain(note.title), text: plain(note.text), afterMaterialId: note.afterMaterialId, enabled: true }];
+    }) : [];
     if (deadline(block) === null) return denied;
-    return ok({ title: plain(track.title), lessons: lessons.map((lesson) => ({ ...lesson, completed: completed.has(lesson.id) })) });
+    return ok({ title: plain(track.title), description: plain(track.description), lessons, infoBlocks } satisfies ProgramBlockContent);
   }
 
   const materialId = input.materialId;

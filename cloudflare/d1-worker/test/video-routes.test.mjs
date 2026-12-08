@@ -214,10 +214,14 @@ test("program route uses live group and per-block expiry and only returns teaser
     ] },
     "programs/draft": { title: "Draft", published: false, audience },
     "tracks/base": { title: "Base", materialIds: ["base-lesson"], testUrl: "https://private.invalid/test" },
-    "tracks/marketing": { title: "Marketing", materialIds: ["marketing-lesson", "archived"] },
+    "tracks/marketing": { title: "Marketing", description: "Block overview", materialIds: ["marketing-lesson", "archived"], infoBlocks: [
+      { id: "handbook", title: "Notice", text: "Read before starting", enabled: true, afterMaterialId: "" },
+      { id: "archived-note", title: "Archived lesson note", text: "private.invalid", enabled: true, afterMaterialId: "archived" },
+      { id: "disabled-note", title: "Disabled note", text: "", enabled: false, afterMaterialId: "" },
+    ] },
     "tracks/directions": { title: "Directions", materialIds: ["directions-lesson"] },
     "materials/base-lesson": { title: "Lesson 1", type: "file", url: "https://private.invalid/base" },
-    "materials/marketing-lesson": { title: "Lesson 2", type: "video", url: "hetzner:" + key },
+    "materials/marketing-lesson": { title: "Lesson 2", type: "video", description: "Lesson overview", url: "hetzner:" + key },
     "materials/directions-lesson": { title: "Lesson 3", type: "file", url: "https://private.invalid/directions" },
     "materials/archived": { title: "Archived lesson", archived: true },
     "trainingGroups/students": { archived: false },
@@ -269,13 +273,17 @@ test("program route uses live group and per-block expiry and only returns teaser
   const overview = await call("overview");
   assert.equal(overview.headers.get("cache-control"), "private, no-store");
   const body = await overview.text();
-  assert.doesNotMatch(body, /private\.invalid|hetzner:|base-lesson|marketing-lesson|Archived lesson/);
+  assert.doesNotMatch(body, /private\.invalid|hetzner:|base-lesson|marketing-lesson|Archived lesson|Lesson overview|Notice/);
   assert.deepEqual(JSON.parse(body).blocks.map(({ available, lessons }) => [available, lessons[0].title]),
     [[false, "Lesson 1"], [true, "Lesson 2"], [false, "Lesson 3"]]);
   assert.equal((await call("open", { trackId: "base" })).status, 403);
   assert.equal((await call("open", { trackId: "directions" })).status, 403);
-  assert.deepEqual((await (await call("open", { trackId: "marketing" })).json()).lessons,
-    [{ id: "marketing-lesson", title: "Lesson 2", completed: false }]);
+  const open = await (await call("open", { trackId: "marketing" })).json();
+  assert.deepEqual(open, {
+    title: "Marketing", description: "Block overview",
+    lessons: [{ id: "marketing-lesson", title: "Lesson 2", description: "Lesson overview", type: "video", completed: false }],
+    infoBlocks: [{ id: "handbook", title: "Notice", text: "Read before starting", enabled: true, afterMaterialId: "" }],
+  });
   assert.equal((await call("lesson", { trackId: "marketing", materialId: "base-lesson" })).status, 403);
   const request = { trackId: "marketing", materialId: "marketing-lesson" };
   const lesson = await call("lesson", request);

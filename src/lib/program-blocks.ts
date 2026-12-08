@@ -1,6 +1,9 @@
 import { hasCurrentAccess } from "./access-expiry";
 import { canAccessContent } from "./content-access";
-import type { ContentAudience } from "../types/material";
+import type { ContentAudience, Material, TrackInfoBlock } from "../types/material";
+
+export type ProgramLessonRow = Pick<Material, "id" | "title" | "description" | "type"> & { completed: boolean };
+export type ProgramBlockContent = { title: string; description: string; lessons: ProgramLessonRow[]; infoBlocks: TrackInfoBlock[] };
 
 export type ProgramBlock = {
   trackId: string;

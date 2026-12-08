@@ -894,7 +894,7 @@ function matchesProgress(record: Record<string, unknown> | undefined, uid: strin
   return record?.userId === uid && record?.materialId === materialId;
 }
 
-async function completeProgramLesson(env: Env, token: string, uid: string, materialId: string, title: string) {
+async function completeProgramLesson(env: Env, token: string, uid: string, materialId: string, title: string, ctx?: ExecutionContext) {
   const id = `${uid}_${materialId}`;
   const root = `https://firestore.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents`;
   const url = new URL(`${root}/learningProgress`);
@@ -912,14 +912,21 @@ async function completeProgramLesson(env: Env, token: string, uid: string, mater
   if (!response.ok) {
     if (response.status === 409) {
       const existing = await readFirestoreDocument(env, token, "learningProgress", id);
-      if (existing && matchesProgress(decodeFields(existing.fields), uid, materialId)) return;
+      if (existing && matchesProgress(decodeFields(existing.fields), uid, materialId)) {
+        const sync = syncSavedProgress(env, existing, uid);
+        if (ctx) ctx.waitUntil(sync);
+        else await sync;
+        return;
+      }
     }
     throw new Error(`Firestore program completion failed: ${response.status}`);
   }
-  await syncSavedProgress(env, await response.json() as FirestoreDocument, uid);
+  const sync = syncSavedProgress(env, await response.json() as FirestoreDocument, uid);
+  if (ctx) ctx.waitUntil(sync);
+  else await sync;
 }
 
-async function programs(request: Request, env: Env, headers: HeadersInit) {
+async function programs(request: Request, env: Env, headers: HeadersInit, ctx?: ExecutionContext) {
   const user = await verifyFirebaseUser(request, env);
   if (!user?.localId || user.disabled || !validProgramId(user.localId)) {
     return json({ message: "Требуется вход." }, 401, headers);
@@ -935,7 +942,7 @@ async function programs(request: Request, env: Env, headers: HeadersInit) {
     listPrograms: () => readPrograms(env, token),
     readMany: (collection, ids) => programBatch(env, token, ids.map((id) => `${collection}/${id}`),
       collection === "materials" && (input.action === "overview" || input.action === "open")
-        ? ["title", "archived", "type", "audience"] : undefined),
+        ? ["title", "archived", "type", "audience", ...(input.action === "open" ? ["description"] : [])] : undefined),
     async readGrants(programId) {
       return (await programBatch(env, token, [`programAccess/${uid}/programs/${programId}`])).get(programId)?.grants;
     },
@@ -943,7 +950,7 @@ async function programs(request: Request, env: Env, headers: HeadersInit) {
       const records = await programBatch(env, token, materialIds.map((id) => `learningProgress/${uid}_${id}`), ["userId", "materialId"]);
       return new Set(materialIds.filter((id) => matchesProgress(records.get(`${uid}_${id}`), uid, id)));
     },
-    complete: (materialId, title) => completeProgramLesson(env, token, uid, materialId, title),
+    complete: (materialId, title) => completeProgramLesson(env, token, uid, materialId, title, ctx),
     sign: (key, expiresIn) => signVideo(env, key, "GET", expiresIn),
   });
   return json(result.body, result.status, headers);
@@ -996,7 +1003,7 @@ async function catalog(request: Request, env: Env, headers: HeadersInit) {
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     const headers = corsHeaders(request, env);
     if (request.method === "OPTIONS") {
@@ -1019,7 +1026,7 @@ export default {
         return await catalog(request, env, headers);
       }
       if (request.method === "POST" && url.pathname === "/v1/programs") {
-        return await programs(request, env, { ...headers, "cache-control": "private, no-store" });
+        return await programs(request, env, { ...headers, "cache-control": "private, no-store" }, ctx);
       }
       if (request.method === "GET" && url.pathname.startsWith("/covers/")) {
         return await serveCover(url.pathname, env);
