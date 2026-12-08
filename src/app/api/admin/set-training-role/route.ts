@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { classifyTrainingRole } from "@/lib/training-role";
+import { isPasswordSession, readDelegatedAdmin } from "@/lib/admin-access";
 
 export const runtime = "edge";
 
@@ -73,9 +74,10 @@ async function verifyAdmin(idToken: string) {
   const user = ((await response.json()) as {
     users?: Array<{ localId?: string; email?: string; disabled?: boolean }>;
   }).users?.[0];
-  return user?.localId && !user.disabled && user.email?.toLowerCase() === adminEmail.toLowerCase()
-    ? user.localId
-    : null;
+  if (!user?.localId || user.disabled) return null;
+  if (user.email?.toLowerCase() === adminEmail.toLowerCase()) return user.localId;
+  return isPasswordSession(idToken) && await readDelegatedAdmin(projectId, await serviceToken(), user.localId, idToken)
+    ? user.localId : null;
 }
 
 type AccessDocument = {
@@ -83,6 +85,7 @@ type AccessDocument = {
   updateTime?: string;
   fields?: {
     role?: { stringValue?: string };
+    hubAdmin?: { booleanValue?: boolean };
     trainingRole?: { stringValue?: string };
     trainingRoleManual?: { booleanValue?: boolean };
     crmUserTypes?: { arrayValue?: { values?: Array<{ stringValue?: string }> } };
@@ -121,7 +124,7 @@ export async function POST(request: NextRequest) {
     if (found.status === 404) return json({ message: "Сотрудник не найден." }, 404);
     if (!found.ok) throw new Error("Could not load access user");
     const record = (await found.json()) as AccessDocument;
-    if (record.fields?.role?.stringValue === "admin") {
+    if (record.fields?.role?.stringValue === "admin" || record.fields?.hubAdmin?.booleanValue === true) {
       return json({ message: "Роль администратора здесь не изменяется." }, 403);
     }
     if (record.fields?.trainingRole?.stringValue === "EXTERNAL") {

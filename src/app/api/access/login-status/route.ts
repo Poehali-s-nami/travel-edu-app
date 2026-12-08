@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { isDelegatedAdmin, isPasswordSession } from "@/lib/admin-access";
 
 export const runtime = "edge";
 
@@ -159,6 +160,9 @@ async function findAccessUser(token: string, uid: string) {
       active?: { booleanValue?: boolean };
       archived?: { booleanValue?: boolean };
       claimState?: { stringValue?: string };
+      hubAdmin?: { booleanValue?: boolean };
+      passwordResetRequested?: { booleanValue?: boolean };
+      passwordChangedAt?: { timestampValue?: string };
     };
   }).fields ?? null;
 }
@@ -184,6 +188,13 @@ export async function POST(request: NextRequest) {
     if (!accessUser) {
       return json({ status: "not-found" });
     }
+
+    if (isPasswordSession(idToken) && isDelegatedAdmin({
+      active: accessUser.active?.booleanValue, archived: accessUser.archived?.booleanValue,
+      claimState: accessUser.claimState?.stringValue, hubAdmin: accessUser.hubAdmin?.booleanValue,
+      passwordResetRequested: accessUser.passwordResetRequested?.booleanValue,
+      passwordChangedAt: accessUser.passwordChangedAt?.timestampValue,
+    })) return json({ status: "admin" });
 
     if (accessUser.archived?.booleanValue === true) {
       return json({ status: "archived" });

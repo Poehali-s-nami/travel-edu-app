@@ -20,6 +20,11 @@ const compiled = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }
 }).outputText;
 const module = { exports: {} };
+const adminAccess = { exports: {} };
+const adminAccessSource = readFileSync(new URL("../src/lib/admin-access.ts", import.meta.url), "utf8");
+new Function("exports", ts.transpileModule(adminAccessSource, {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }
+}).outputText)(adminAccess.exports);
 new Function("require", "module", "exports", compiled)(
   (name) => {
     if (name === "next/server") {
@@ -29,6 +34,7 @@ new Function("require", "module", "exports", compiled)(
         }
       };
     }
+    if (name === "@/lib/admin-access") return adminAccess.exports;
     throw new Error(`Unexpected import: ${name}`);
   },
   module,

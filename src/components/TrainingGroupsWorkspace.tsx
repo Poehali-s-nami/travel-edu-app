@@ -4,7 +4,7 @@ import { FormEvent, useState } from "react";
 import { addDoc, collection, doc, serverTimestamp, setDoc, updateDoc } from "firebase/firestore";
 import { Archive, FolderPlus, Search, Users } from "lucide-react";
 import { AdminListSearch, matchesAdminSearch } from "@/components/AdminListSearch";
-import { auth, db, ADMIN_EMAIL } from "@/lib/firebase";
+import { auth, db } from "@/lib/firebase";
 import { syncD1Documents } from "@/lib/d1-admin-sync";
 import { belongsToGroup, officeGroupId } from "@/lib/training-groups";
 import type { AccessUser } from "@/types/access-user";
@@ -27,7 +27,7 @@ export function TrainingGroupsWorkspace({ groups, users, materials, tracks }: {
   async function createGroup(event: FormEvent) {
     event.preventDefault();
     const nextName = name.trim();
-    if (!db || auth?.currentUser?.email !== ADMIN_EMAIL || !nextName || saving) return;
+    if (!db || !auth?.currentUser || !nextName || saving) return;
     if (groups.some((group) => group.kind === "manual" && group.name.toLowerCase() === nextName.toLowerCase())) {
       setMessage("Группа с таким названием уже существует.");
       return;
@@ -57,7 +57,7 @@ export function TrainingGroupsWorkspace({ groups, users, materials, tracks }: {
   }
 
   async function syncOffices() {
-    if (!db || auth?.currentUser?.email !== ADMIN_EMAIL || saving) return;
+    if (!db || !auth?.currentUser || saving) return;
     const offices = new Map<string, string>();
     for (const user of users) {
       for (const link of user.officeLinks ?? []) {
@@ -145,7 +145,7 @@ function GroupEditor({ group, users, materials, tracks }: {
     `${user.displayName} ${user.login} ${user.crmId ?? ""}`.toLowerCase().includes(search.trim().toLowerCase())).slice(0, 25);
 
   async function save() {
-    if (!db || auth?.currentUser?.email !== ADMIN_EMAIL || saving || !name.trim()) return;
+    if (!db || !auth?.currentUser || saving || !name.trim()) return;
     setSaving(true);
     setMessage("");
     try {
@@ -169,7 +169,7 @@ function GroupEditor({ group, users, materials, tracks }: {
   }
 
   async function toggleMember(user: AccessUser) {
-    if (!db || auth?.currentUser?.email !== ADMIN_EMAIL || saving) return;
+    if (!db || !auth?.currentUser || saving) return;
     setSaving(true);
     setMessage("");
     const current = user.groupIds ?? [];
@@ -184,7 +184,7 @@ function GroupEditor({ group, users, materials, tracks }: {
   }
 
   async function toggleArchive() {
-    if (!db || auth?.currentUser?.email !== ADMIN_EMAIL || saving) return;
+    if (!db || !auth?.currentUser || saving) return;
     setSaving(true);
     try {
       await updateDoc(doc(db, "trainingGroups", group.id), { archived: !group.archived, updatedAt: serverTimestamp() });

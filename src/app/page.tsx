@@ -55,6 +55,7 @@ import { PasswordChangeGate } from "@/components/PasswordChangeGate";
 import { useCourseAccessExpired } from "@/lib/use-course-access";
 import { currentCatalogItem } from "@/lib/current-catalog-item";
 import { ADMIN_EMAIL, auth, db } from "@/lib/firebase";
+import { isDelegatedAdmin } from "@/lib/admin-access";
 import { loadAccessibleContent } from "@/lib/content-client";
 import { syncConfirmedView } from "@/lib/d1-view-sync";
 import { completeMaterialProgress } from "@/lib/progress-client";
@@ -145,6 +146,7 @@ export default function Home() {
   const [accessUser, setAccessUser] = useState<AccessUser | null>(null);
   const [isAuthLoading, setIsAuthLoading] = useState(true);
   const [isImpersonating, setIsImpersonating] = useState(false);
+  const [passwordSessionUid, setPasswordSessionUid] = useState<string | null>(null);
   const [isAccessLoading, setIsAccessLoading] = useState(true);
   const [accessLoadError, setAccessLoadError] = useState(false);
   const [search, setSearch] = useState("");
@@ -183,13 +185,17 @@ export default function Home() {
     const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
       const revision = ++authRevision;
       setUser(nextUser);
+      setPasswordSessionUid(null);
       setIsAuthLoading(false);
       if (nextUser?.email !== ADMIN_EMAIL) setIsAccessLoading(Boolean(nextUser));
 
       if (nextUser) {
         void getIdTokenResult(nextUser)
           .then((token) => {
-            if (active && revision === authRevision) setIsImpersonating(token.claims.psnImpersonation === true);
+            if (active && revision === authRevision) {
+              setIsImpersonating(token.claims.psnImpersonation === true);
+              setPasswordSessionUid(token.signInProvider === "password" && token.claims.psnImpersonation !== true ? nextUser.uid : null);
+            }
           })
           .catch(() => { if (active && revision === authRevision) setIsImpersonating(false); });
       }
@@ -222,7 +228,8 @@ export default function Home() {
     return () => { active = false; unsubscribe(); };
   }, []);
 
-  const isAdmin = user?.email === ADMIN_EMAIL;
+  const isOwner = user?.email === ADMIN_EMAIL;
+  const isAdmin = isOwner || (Boolean(user && user.uid === passwordSessionUid && user.uid === accessUser?.id) && isDelegatedAdmin(accessUser));
   const externalLearner = !isAdmin && accessUser?.trainingRole === "EXTERNAL";
   const activeTab = externalLearner && selectedTab === "calendar" ? "tracks" : selectedTab;
   const courseExpired = useCourseAccessExpired(accessUser);
@@ -245,7 +252,7 @@ export default function Home() {
       return;
     }
 
-    if (isAdmin) {
+    if (isOwner) {
       setAccessUser(null);
       setIsAccessLoading(false);
       return;
@@ -291,7 +298,8 @@ export default function Home() {
           archived: data.archived === true,
           manual: data.manual === true,
           source: data.source ?? "crm",
-          passwordResetRequested: data.passwordResetRequested === true,
+          passwordResetRequested: typeof data.passwordResetRequested === "boolean" ? data.passwordResetRequested : undefined,
+          hubAdmin: data.hubAdmin === true,
           claimState: data.claimState ?? "claimed",
           passwordPolicyVersion: Number(data.passwordPolicyVersion ?? 0),
           passwordChangedAt: toDate(data.passwordChangedAt),
@@ -307,7 +315,7 @@ export default function Home() {
         setIsAccessLoading(false);
       }
     );
-  }, [isAdmin, user]);
+  }, [isOwner, user]);
 
   useEffect(() => {
     if (!user || !hasAccess || !auth) {
@@ -1178,6 +1186,7 @@ export default function Home() {
 
       <AdminForm
         user={user}
+        isAdmin={isAdmin}
         isOpen={isAdmin && isAdminOpen}
         onClose={() => setIsAdminOpen(false)}
         topicOptions={topicOptions}

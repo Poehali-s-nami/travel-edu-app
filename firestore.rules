@@ -6,9 +6,26 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function isAdmin() {
+    function isOwner() {
       return signedIn()
-        && request.auth.token.email == 'psnkzeducation@gmail.com';
+        && request.auth.token.get('email', '') == 'psnkzeducation@gmail.com';
+    }
+
+    function delegatedAdmin(profile) {
+      return profile.get('hubAdmin', false) == true
+        && profile.get('active', false) == true
+        && profile.get('archived', false) != true
+        && profile.get('passwordResetRequested', true) == false
+        && profile.get('passwordChangedAt', null) is timestamp
+        && profile.get('claimState', 'claimed') == 'claimed';
+    }
+
+    function isAdmin() {
+      return isOwner() || (signedIn()
+        && request.auth.token.firebase.sign_in_provider == 'password'
+        && request.auth.token.get('psnImpersonation', false) != true
+        && exists(/databases/$(database)/documents/accessUsers/$(request.auth.uid))
+        && delegatedAdmin(get(/databases/$(database)/documents/accessUsers/$(request.auth.uid)).data));
     }
 
     function hasCurrentAccess(profile) {
@@ -111,7 +128,11 @@ service cloud.firestore {
 
     match /accessUsers/{userId} {
       allow get: if isAdmin() || (signedIn() && request.auth.uid == userId);
-      allow list, create, update, delete: if isAdmin();
+      allow list: if isAdmin();
+      allow create: if isOwner() || (isAdmin() && request.resource.data.get('hubAdmin', false) == false);
+      allow update: if isOwner() || (isAdmin() && resource.data.get('hubAdmin', false) == false
+        && request.resource.data.get('hubAdmin', false) == false);
+      allow delete: if isOwner() || (isAdmin() && resource.data.get('hubAdmin', false) == false);
     }
 
     match /loginEvents/{eventId} {

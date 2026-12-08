@@ -9,6 +9,7 @@ import { audienceGroupIds, canAccessContent } from "../../../src/lib/content-acc
 import { officeGroupId } from "../../../src/lib/training-groups";
 import { programResponse, validProgramId } from "./programs";
 import { publishedProgramContent } from "../../../src/lib/program-blocks";
+import { isDelegatedAdmin, isPasswordSession } from "../../../src/lib/admin-access";
 
 interface Env extends VideoStorageEnv {
   DB: D1Database;
@@ -153,10 +154,14 @@ async function verifyFirebaseUser(request: Request, env: Env) {
 
 async function verifyAdmin(request: Request, env: Env) {
   const user = await verifyFirebaseUser(request, env);
-  return user && !user.disabled && user.email?.toLowerCase() === env.ADMIN_EMAIL.toLowerCase()
-    ? user
-    : null;
+  if (!user?.localId || user.disabled) return null;
+  if (user.email?.toLowerCase() === env.ADMIN_EMAIL.toLowerCase()) return user;
+  if (!isPasswordSession(bearerToken(request))) return null;
+  const profile = await readFirestoreDocument(env, await firestoreToken(env), "accessUsers", user.localId);
+  return isDelegatedAdmin(decodeFields(profile?.fields)) ? user : null;
 }
+
+function bearerToken(request: Request) { return request.headers.get("authorization")?.slice(7) ?? ""; }
 
 async function firestoreToken(env: Env) {
   if (firestoreTokenCache && firestoreTokenCache.expiresAt > Date.now() + 60_000) {
@@ -505,11 +510,12 @@ async function completeProgress(request: Request, env: Env, headers: HeadersInit
   }
 
   const token = await firestoreToken(env);
-  const isAdmin = authUser.email?.toLowerCase() === env.ADMIN_EMAIL.toLowerCase();
-  const profileDocument = isAdmin
+  const owner = authUser.email?.toLowerCase() === env.ADMIN_EMAIL.toLowerCase();
+  const profileDocument = owner
     ? null
     : await readFirestoreDocument(env, token, "accessUsers", authUser.localId);
   const profile = profileDocument ? decodeFields(profileDocument.fields) : null;
+  const isAdmin = owner || (isPasswordSession(bearerToken(request)) && isDelegatedAdmin(profile));
   if (!isAdmin && (!profile || profile.active !== true || profile.archived === true || !hasCurrentAccess(profile) ||
       profile.passwordResetRequested === true || (profile.claimState ?? "claimed") !== "claimed")) {
     return json({ message: "Нет доступа." }, 403, headers);
@@ -796,9 +802,10 @@ async function playbackVideo(request: Request, env: Env, headers: HeadersInit) {
   }
 
   const token = await firestoreToken(env);
-  const isAdmin = authUser.email?.toLowerCase() === env.ADMIN_EMAIL.toLowerCase();
-  const profileDocument = isAdmin ? null : await readFirestoreDocument(env, token, "accessUsers", authUser.localId);
+  const owner = authUser.email?.toLowerCase() === env.ADMIN_EMAIL.toLowerCase();
+  const profileDocument = owner ? null : await readFirestoreDocument(env, token, "accessUsers", authUser.localId);
   const profile = profileDocument ? decodeFields(profileDocument.fields) : null;
+  const isAdmin = owner || (isPasswordSession(bearerToken(request)) && isDelegatedAdmin(profile));
   const denied = () => json({ message: "Видео недоступно." }, 403, headers);
   if (!isAdmin && (!profile || profile.active !== true || profile.archived === true || !hasCurrentAccess(profile) ||
       profile.passwordResetRequested === true || (profile.claimState ?? "claimed") !== "claimed")) return denied();
@@ -947,11 +954,12 @@ async function catalog(request: Request, env: Env, headers: HeadersInit) {
   if (!authUser?.localId || authUser.disabled) {
     return json({ message: "Требуется вход." }, 401, headers);
   }
-  const isAdmin = authUser.email?.toLowerCase() === env.ADMIN_EMAIL.toLowerCase();
-  const profileDocument = isAdmin
+  const owner = authUser.email?.toLowerCase() === env.ADMIN_EMAIL.toLowerCase();
+  const profileDocument = owner
     ? null
     : await readFirestoreDocument(env, await firestoreToken(env), "accessUsers", authUser.localId);
   const profile = profileDocument ? decodeFields(profileDocument.fields) : null;
+  const isAdmin = owner || (isPasswordSession(bearerToken(request)) && isDelegatedAdmin(profile));
   if (!isAdmin && (!profile || profile.active !== true || profile.archived === true || !hasCurrentAccess(profile) ||
       profile.passwordResetRequested === true || (profile.claimState ?? "claimed") !== "claimed")) {
     return json({ message: "Нет доступа." }, 403, headers);

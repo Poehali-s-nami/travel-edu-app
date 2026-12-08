@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { isPasswordSession, readDelegatedAdmin } from "@/lib/admin-access";
 import { classifyTrainingRole } from "@/lib/training-role";
 import { officeGroupId } from "@/lib/training-groups";
 
@@ -203,14 +204,14 @@ async function verifyAdmin(idToken: string) {
   }
 
   const data = (await response.json()) as {
-    users?: Array<{ email?: string; disabled?: boolean }>;
+    users?: Array<{ email?: string; disabled?: boolean; localId?: string }>;
   };
   const firebaseUser = data.users?.[0];
 
-  return (
-    firebaseUser?.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase() &&
-    firebaseUser.disabled !== true
-  );
+  if (!firebaseUser || firebaseUser.disabled === true) return false;
+  if (firebaseUser.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase()) return true;
+  if (!firebaseUser.localId || !isPasswordSession(idToken)) return false;
+  return readDelegatedAdmin(FIREBASE_PROJECT_ID, await getAccessToken(getServiceAccount()), firebaseUser.localId, idToken);
 }
 
 async function identityToolkit(
@@ -384,6 +385,7 @@ function accessUserWrite(
 type AccessUserRecord = {
   name: string;
   uid: string;
+  hubAdmin: boolean;
   crmId: string;
   login: string;
   normalizedLogin: string;
@@ -409,6 +411,7 @@ type AccessUserDocument = {
     trainingRole?: { stringValue?: string };
     crmStudent?: { booleanValue?: boolean };
     manual?: { booleanValue?: boolean };
+    hubAdmin?: { booleanValue?: boolean };
     passwordResetRequested?: { booleanValue?: boolean };
     passwordPolicyVersion?: { integerValue?: string };
     passwordChangedAt?: { timestampValue?: string };
@@ -430,6 +433,7 @@ function accessUserRecord(document: AccessUserDocument): AccessUserRecord {
   return {
     name: document.name,
     uid: fallbackId,
+    hubAdmin: document.fields?.hubAdmin?.booleanValue === true,
     crmId: document.fields?.crmId?.stringValue ?? fallbackId,
     login: document.fields?.login?.stringValue ?? "",
     normalizedLogin: document.fields?.normalizedLogin?.stringValue ?? "",
@@ -447,7 +451,7 @@ function accessUserRecord(document: AccessUserDocument): AccessUserRecord {
 }
 
 function canRotateWeeklyPassword(user: AccessUserRecord) {
-  return user.source === "crm" && user.claimState === "claimed" &&
+  return !user.hubAdmin && user.source === "crm" && user.claimState === "claimed" &&
     user.passwordPolicyVersion === 0 && !user.passwordChangedAt;
 }
 
@@ -675,6 +679,10 @@ export async function POST(request: NextRequest) {
         skipped += 1;
         continue;
       }
+      if (identity.existing?.hubAdmin) {
+        skipped += 1;
+        continue;
+      }
       const classification = classifyTrainingRole(user.crmUserTypes ?? []);
       const classifiedRole = identity.existing?.crmStudent && classification.role === "MANUAL_REVIEW"
         ? "EXTERNAL" : classification.role;
@@ -821,6 +829,7 @@ export async function POST(request: NextRequest) {
         continue;
       }
       const account = matches[0];
+      if (account.hubAdmin) { skipped += 1; continue; }
       if (await findAuthUserById(accessToken, account.uid)) {
         await identityToolkit(accessToken, "update", { localId: account.uid, disabled: true });
       }
@@ -845,7 +854,7 @@ export async function POST(request: NextRequest) {
       );
       for (const user of existingAccessUsers) {
         const remainsInCrm = getUserKeys(user).some((key) => presentUserKeys.has(key));
-        if (user.source !== "manual" && (user.trainingRole !== "EXTERNAL" || user.crmStudent) && !remainsInCrm) {
+        if (!user.hubAdmin && user.source !== "manual" && (user.trainingRole !== "EXTERNAL" || user.crmStudent) && !remainsInCrm) {
           writes.push(archiveWrite(user.name));
         }
 

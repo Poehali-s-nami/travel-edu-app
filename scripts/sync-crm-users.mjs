@@ -471,6 +471,10 @@ for (const [index, record] of records.entries()) {
   const existingAccess = existingAccessSnapshot.exists
     ? existingAccessSnapshot.data()
     : null;
+  if (existingAccess?.hubAdmin === true) {
+    skipped += 1;
+    continue;
+  }
 
   if (isBlocked && !existingAccessSnapshot.exists) {
     importedIds.add(crmId);
@@ -547,7 +551,7 @@ if (archiveMissing) {
 
   for (const userDoc of snapshot.docs) {
     const userData = userDoc.data();
-    if (userData.source === "manual" || userData.manual === true) continue;
+    if (userData.hubAdmin === true || userData.source === "manual" || userData.manual === true) continue;
     const importedCrmId = String(userData.crmId ?? userDoc.id);
     if (importedIds.has(importedCrmId)) continue;
     archiveBatch.update(userDoc.ref, {

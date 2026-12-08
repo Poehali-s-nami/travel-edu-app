@@ -25,6 +25,7 @@ export type AccessUser = {
   manual?: boolean;
   source?: "crm" | "manual";
   passwordResetRequested?: boolean;
+  hubAdmin?: boolean;
   passwordPolicyVersion?: number;
   passwordChangedAt?: Date;
   createdAt: Date;

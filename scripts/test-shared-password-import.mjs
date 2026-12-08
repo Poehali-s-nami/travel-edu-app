@@ -46,6 +46,7 @@ const { POST } = compile("../src/app/api/admin/import-users/route.ts", {
     status: options.status ?? 200
   }) } },
   "@/lib/training-role": trainingRole,
+  "@/lib/admin-access": compile("../src/lib/admin-access.ts"),
   "@/lib/training-groups": trainingGroups
 });
 
@@ -232,6 +233,23 @@ test("CRM import neither updates nor archives an external learner", async () => 
   assert.equal(state.created.length, 0);
   assert.equal(state.updated.length, 0);
   assert.equal(state.commits.length, 0);
+});
+
+test("CRM import preserves a delegated administrator even in a blocked or missing CRM row", async () => {
+  const admin = temporaryProfile("crm-admin", "backup-admin");
+  admin.fields.hubAdmin = { booleanValue: true };
+  const state = setup({
+    profiles: [admin],
+    authUsers: [{ localId: "crm-admin", email: "backup@example.invalid" }]
+  });
+  const response = await POST({ json: async () => ({
+    idToken: "admin-token", temporaryPassword: "Shared123", archiveMissing: true,
+    blockedCrmIdsWithoutLogin: ["crm-admin"],
+    allCrmIds: ["crm-1"], users: [user("crm-admin", "backup-admin"), user("crm-1", "first")],
+  }) });
+  assert.equal(response.status, 200);
+  assert.equal(state.updated.length, 0);
+  assert.doesNotMatch(JSON.stringify(state.commits), /accessUsers\/crm-admin/);
 });
 
 test("CRM creates students as external learners even when staff roles are present", async () => {

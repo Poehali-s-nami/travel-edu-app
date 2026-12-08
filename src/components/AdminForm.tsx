@@ -115,6 +115,7 @@ const TRAINING_ROLE_LABELS: Record<TrainingRole, string> = {
 };
 
 type AdminFormProps = {
+  isAdmin: boolean;
   user: User | null;
   isOpen: boolean;
   onClose: () => void;
@@ -535,6 +536,7 @@ export function AdminForm(props: AdminFormProps) {
 
 function AdminWorkspace({
   user,
+  isAdmin,
   isOpen,
   onClose,
   topicOptions,
@@ -565,8 +567,6 @@ function AdminWorkspace({
   const [importArchiveMissing, setImportArchiveMissing] = useState(false);
   const [importTemporaryPassword, setImportTemporaryPassword] = useState("");
   const [lastImport, setLastImport] = useState<ImportHistoryItem | null>(null);
-
-  const isAdmin = user?.email === ADMIN_EMAIL;
 
   useEffect(() => {
     if (!isOpen || !isAdmin || !db) {
@@ -600,6 +600,7 @@ function AdminWorkspace({
                 email: data.email ?? "",
                 phone: data.phone ?? "",
                 role: data.role ?? "user",
+                hubAdmin: data.hubAdmin === true,
                 trainingRole: data.trainingRole,
                 trainingRoleManual: data.trainingRoleManual === true,
                 crmUserTypes: Array.isArray(data.crmUserTypes) ? data.crmUserTypes : [],
@@ -623,7 +624,7 @@ function AdminWorkspace({
         setAccessUsers([]);
         setMessage(
           error.code === "permission-denied"
-            ? "Firestore отклонил доступ к пользователям. Опубликуйте актуальные правила и войдите под почтой администратора."
+            ? "Firestore отклонил доступ к пользователям. Проверьте права администратора."
             : `Не удалось загрузить пользователей: ${error.message}`
         );
       }
@@ -1704,6 +1705,7 @@ function AdminWorkspace({
                 />
               ) : (
                 <UsersWorkspace
+                  canManageCredentials={user?.email === ADMIN_EMAIL}
                   users={accessUsers}
                   onUpdate={updateAccessUser}
                   manualUserForm={manualUserForm}
@@ -2572,6 +2574,7 @@ function D1ReconciliationPanel() {
 
 function UsersWorkspace({
   users,
+  canManageCredentials,
   onUpdate,
   manualUserForm,
   trainingGroups,
@@ -2589,6 +2592,7 @@ function UsersWorkspace({
   onWebImportSubmit
 }: {
   users: AccessUser[];
+  canManageCredentials: boolean;
   onUpdate: (id: string, payload: Partial<AccessUser>) => Promise<void>;
   manualUserForm: typeof initialManualUserForm;
   trainingGroups: TrainingGroup[];
@@ -2788,6 +2792,7 @@ function UsersWorkspace({
             <UserEditor
               key={selectedUser.id}
               accessUser={selectedUser}
+              canManageCredentials={canManageCredentials && selectedUser.hubAdmin !== true}
               onUpdate={onUpdate}
             />
           ) : (
@@ -2803,9 +2808,11 @@ function UsersWorkspace({
 
 function UserEditor({
   accessUser,
+  canManageCredentials,
   onUpdate
 }: {
   accessUser: AccessUser;
+  canManageCredentials: boolean;
   onUpdate: (id: string, payload: Partial<AccessUser>) => Promise<void>;
 }) {
   const [displayName, setDisplayName] = useState(accessUser.displayName);
@@ -2936,7 +2943,7 @@ function UserEditor({
         <p className="mt-1 break-all font-mono text-xs text-slate-400">
           Firebase UID: {accessUser.id}
         </p>
-        <div className="mt-4 flex flex-wrap gap-2">
+        {canManageCredentials ? <div className="mt-4 flex flex-wrap gap-2">
           <button type="button" onClick={() => void impersonate()}
             disabled={impersonating || !accessUser.active || accessUser.archived || !hasCurrentAccess(accessUser) || accessUser.passwordResetRequested || accessUser.claimState !== "claimed"}
             className="inline-flex items-center gap-2 rounded-lg bg-[#ea6a00] px-3 py-2 text-sm font-semibold text-white hover:bg-[#cf5e00] disabled:cursor-not-allowed disabled:opacity-50">
@@ -2947,7 +2954,7 @@ function UserEditor({
             className="inline-flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50">
             <KeyRound size={16} />Сбросить пароль
           </button>
-        </div>
+        </div> : null}
         {impersonationMessage ? <p role="alert" className="mt-2 text-sm text-red-700">{impersonationMessage}</p> : null}
       </div>
 
@@ -3002,7 +3009,7 @@ function UserEditor({
         </div>
       </div>
 
-      <div className="rounded-lg border border-slate-200 p-4">
+      {canManageCredentials ? <div className="rounded-lg border border-slate-200 p-4">
         <p className="text-sm font-semibold text-slate-800">Сбросить пароль сотрудника</p>
         <p className="mt-1 text-sm text-slate-500">Назначьте временный пароль. При следующем входе сотрудник обязательно заменит его личным.</p>
         <div className="mt-3 flex flex-col gap-2 sm:flex-row">
@@ -3027,7 +3034,7 @@ function UserEditor({
           </button>
         </div>
         {resetMessage ? <p role="status" className="mt-2 text-sm text-slate-600">{resetMessage}</p> : null}
-      </div>
+      </div> : null}
 
       <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-5">
         <button

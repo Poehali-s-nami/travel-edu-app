@@ -23,6 +23,7 @@ const expiry = load("../src/lib/access-expiry.ts");
 const videoReference = load("../src/lib/video-reference.ts");
 const { currentCatalogItem } = load("../src/lib/current-catalog-item.ts");
 const contentAccess = load("../src/lib/content-access.ts", { "./training-groups": groups });
+const adminAccess = load("../src/lib/admin-access.ts");
 const programBlocks = load("../src/lib/program-blocks.ts", { "./content-access": contentAccess, "./access-expiry": expiry });
 const { audienceGroupIds, canAccessContent } = contentAccess;
 const heads = { mode: "restricted", roles: ["HEAD"], groupIds: [] };
@@ -104,7 +105,8 @@ test("content API returns only permitted documents and hides tracks with unavail
     "@/lib/content-access": contentAccess,
     "@/lib/access-expiry": expiry,
     "@/lib/training-groups": groups,
-    "@/lib/program-blocks": programBlocks
+    "@/lib/program-blocks": programBlocks,
+    "@/lib/admin-access": adminAccess
   });
   const previousFetch = globalThis.fetch;
   const previousCrypto = Object.getOwnPropertyDescriptor(globalThis, "crypto");
@@ -201,6 +203,7 @@ test("content API returns only permitted documents and hides tracks with unavail
       "../../../src/lib/cover-image": load("../src/lib/cover-image.ts"),
       "./cover-storage": {},
       "../../../src/lib/content-access": contentAccess,
+      "../../../src/lib/admin-access": adminAccess,
       "../../../src/lib/training-groups": groups,
       "../../../src/lib/video-reference": videoReference,
       "../../../src/lib/program-blocks": programBlocks,

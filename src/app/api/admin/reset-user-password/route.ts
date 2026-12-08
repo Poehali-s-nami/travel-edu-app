@@ -86,7 +86,9 @@ export async function POST(request: NextRequest) {
       active?: { booleanValue?: boolean };
       archived?: { booleanValue?: boolean };
       claimState?: { stringValue?: string };
+      hubAdmin?: { booleanValue?: boolean };
     } };
+    if (record.fields?.hubAdmin?.booleanValue === true) return response("Пароль администратора нельзя сбросить здесь.", 403);
     if (record.fields?.active?.booleanValue !== true || record.fields?.archived?.booleanValue === true) {
       return response("Сначала активируйте пользователя.", 400);
     }

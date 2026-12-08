@@ -94,6 +94,7 @@ export async function POST(request: NextRequest) {
       passwordResetRequested?: { booleanValue?: boolean };
       claimState?: { stringValue?: string };
       role?: { stringValue?: string };
+      hubAdmin?: { booleanValue?: boolean };
     } };
     if (record.fields?.active?.booleanValue !== true || record.fields.archived?.booleanValue === true) {
       return failure("Вход доступен только под активным сотрудником.", 409);
@@ -105,7 +106,7 @@ export async function POST(request: NextRequest) {
         record.fields.claimState.stringValue !== "claimed") {
       return failure("Аккаунт сотрудника ещё не активирован.", 409);
     }
-    if (record.fields.role?.stringValue === "admin") {
+    if (record.fields.role?.stringValue === "admin" || record.fields.hubAdmin?.booleanValue === true) {
       return failure("Вход под другим администратором недоступен.", 403);
     }
 

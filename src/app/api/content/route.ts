@@ -3,6 +3,7 @@ import { audienceGroupIds, canAccessContent } from "@/lib/content-access";
 import { hasCurrentAccess } from "@/lib/access-expiry";
 import { officeGroupId } from "@/lib/training-groups";
 import { publishedProgramContent } from "@/lib/program-blocks";
+import { isDelegatedAdmin, isPasswordSession } from "@/lib/admin-access";
 
 export const runtime = "edge";
 
@@ -126,9 +127,10 @@ export async function GET(request: NextRequest) {
     if (!authUser?.localId || authUser.disabled) return NextResponse.json({ message: "Нет доступа." }, { status: 403 });
 
     const token = await serviceToken();
-    const isAdmin = authUser.email?.toLowerCase() === adminEmail.toLowerCase();
-    const profile = isAdmin ? null : await getDocument(token, `accessUsers/${encodeURIComponent(authUser.localId)}`);
+    const owner = authUser.email?.toLowerCase() === adminEmail.toLowerCase();
+    const profile = owner ? null : await getDocument(token, `accessUsers/${encodeURIComponent(authUser.localId)}`);
     const access = decodeFields(profile?.fields);
+    const isAdmin = owner || (isPasswordSession(bearer.slice(7)) && isDelegatedAdmin(access));
     if (!isAdmin && (!profile || access.active !== true || access.archived === true || !hasCurrentAccess(access) ||
         access.passwordResetRequested === true || (access.claimState ?? "claimed") !== "claimed")) {
       return NextResponse.json({ message: "Нет доступа." }, { status: 403 });
@@ -146,7 +148,7 @@ export async function GET(request: NextRequest) {
       groupDocuments[index] && decodeFields(groupDocuments[index]?.fields).archived !== true));
     const visible = (item: Record<string, unknown>) => isAdmin ||
       (item.archived !== true && canAccessContent(item.audience, user, activeGroupIds));
-    const programContent = user.trainingRole === "EXTERNAL"
+    const programContent = !isAdmin && user.trainingRole === "EXTERNAL"
       ? await publishedProgramContent(await listDocuments(token, "programs"), async (ids) => {
         if (ids.length > 1200) throw new Error("Program track limit exceeded.");
         const tracks: Record<string, unknown>[] = [];
