@@ -20,7 +20,7 @@ export function AdaptiveVideo({ url, adaptiveUrl, title, poster, autoPlay, onErr
     if (!element || !adaptiveUrl || fallback) return;
     let mounted = true;
     let player: Hls | null = null;
-    const useMp4 = () => {
+    const fallBackToMp4 = () => {
       if (!mounted) return;
       restore.current = element.currentTime;
       resume.current = !element.paused;
@@ -30,7 +30,7 @@ export function AdaptiveVideo({ url, adaptiveUrl, title, poster, autoPlay, onErr
       if (!mounted) return;
       if (!Hls.isSupported()) {
         if (element.canPlayType("application/vnd.apple.mpegurl")) element.src = adaptiveUrl;
-        else useMp4();
+        else fallBackToMp4();
         return;
       }
       player = new Hls();
@@ -38,10 +38,10 @@ export function AdaptiveVideo({ url, adaptiveUrl, title, poster, autoPlay, onErr
       player.on(Hls.Events.MANIFEST_PARSED, (_, data) => {
         setLevels(data.levels.map((level, index) => ({ index, height: level.height })));
       });
-      player.on(Hls.Events.ERROR, (_, error) => { if (error.fatal) useMp4(); });
+      player.on(Hls.Events.ERROR, (_, error) => { if (error.fatal) fallBackToMp4(); });
       player.loadSource(adaptiveUrl);
       player.attachMedia(element);
-    }).catch(useMp4);
+    }).catch(fallBackToMp4);
     return () => { mounted = false; player?.destroy(); engine.current = null; };
   }, [adaptiveUrl, fallback]);
 
