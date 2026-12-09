@@ -56,9 +56,7 @@ export function TrackModal({
       <div className="flex h-[100dvh] w-full max-w-4xl flex-col overflow-hidden bg-white shadow-2xl sm:max-h-[92vh] sm:rounded-xl">
         <div className="flex shrink-0 items-start justify-between gap-3 border-b border-slate-100 p-4 sm:gap-4 sm:p-5">
           <div className="max-h-[35dvh] min-w-0 overflow-y-auto pr-1 sm:max-h-none sm:overflow-visible sm:pr-0">
-            <p className="mb-1 text-sm font-medium text-orange-600">
-              {preview ? "Предпросмотр · Обучающий трек" : "Обучающий трек"}
-            </p>
+            {preview ? <p className="mb-1 text-sm text-slate-600">Предпросмотр</p> : null}
             <h2 className="break-words text-xl font-semibold leading-tight text-slate-950">
               {track.title}
             </h2>

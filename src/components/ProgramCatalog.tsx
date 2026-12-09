@@ -9,11 +9,11 @@ import { VideoPoster } from "@/components/VideoPoster";
 import { coverImageSrc } from "@/lib/cover-image";
 import { getFilePreviewUrl } from "@/lib/file-preview";
 import type { ProgramBlockContent, ProgramLessonRow, programBlockTeaser } from "@/lib/program-blocks";
+import type { ProgramSummary } from "@/lib/use-program-catalog";
 import { videoRequest } from "@/lib/video-client";
 import { getYouTubeEmbedUrl, withEmbedAutoplay } from "@/lib/youtube";
 
-type Summary = { id: string; title: string; description: string; coverUrl: string };
-type Overview = { program: Summary; blocks: ReturnType<typeof programBlockTeaser>[] };
+type Overview = { program: ProgramSummary; blocks: ReturnType<typeof programBlockTeaser>[] };
 type Block = ProgramBlockContent & { id: string };
 type Lesson = { id: string; title: string; description: string; source: "private-video" | "link"; type: "video" | "file"; url: string; coverUrl?: string; expiresAtMs: number | null };
 const button = "inline-flex items-center gap-2 rounded-md border border-slate-200 bg-white px-3 py-2 text-left text-sm font-medium text-slate-800 hover:bg-orange-50";
@@ -42,7 +42,6 @@ function BlockDialog({ title, description, footer, children, onBack, onClose }: 
           <ArrowLeft size={18} aria-hidden />
         </button> : null}
         <div className="min-w-0 flex-1">
-          <p className="mb-1 text-sm font-medium text-orange-700">Обучающий трек</p>
           <h2 id={titleId} className="break-words text-xl font-semibold leading-tight">{title}</h2>
           {description ? <p className="mt-2 max-h-[24dvh] overflow-y-auto whitespace-pre-wrap break-words text-sm leading-6 text-slate-600">{description}</p> : null}
         </div>
@@ -58,8 +57,9 @@ function BlockDialog({ title, description, footer, children, onBack, onClose }: 
   </dialog>, document.body);
 }
 
-export function ProgramCatalog() {
-  const [items, setItems] = useState<Summary[]>([]);
+export function ProgramCatalog({ programs: items, status, retry }: {
+  programs: ProgramSummary[]; status: "loading" | "ready" | "error"; retry: () => void;
+}) {
   const [overview, setOverview] = useState<Overview | null>(null);
   const [block, setBlock] = useState<Block | null>(null);
   const [lesson, setLesson] = useState<Lesson | null>(null);
@@ -70,13 +70,7 @@ export function ProgramCatalog() {
   const request = useRef<AbortController | null>(null);
   const writes = useRef(new Set<string>());
 
-  useEffect(() => {
-    const controller = new AbortController();
-    void videoRequest<{ programs: Summary[] }>("/v1/programs", { action: "list" }, controller.signal)
-      .then(({ programs }) => { if (!controller.signal.aborted) setItems(programs); })
-      .catch(() => {});
-    return () => { controller.abort(); request.current?.abort(); };
-  }, []);
+  useEffect(() => () => request.current?.abort(), []);
 
   useEffect(() => {
     if (!lesson?.expiresAtMs) return;
@@ -148,6 +142,15 @@ export function ProgramCatalog() {
     }
   }
 
+  if (status !== "ready") return <section className="space-y-3" aria-label="Учебные программы">
+    <h2 className="text-lg font-semibold">Учебные программы</h2>
+    {status === "loading" ? <div role="status" className="flex min-h-36 items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 text-sm text-slate-600">
+      <LoaderCircle size={16} className="animate-spin text-orange-600" aria-hidden /> Загружаем учебные программы…
+    </div> : <div className="space-y-2 rounded-lg border border-slate-200 bg-white p-4">
+      <p role="alert" className="text-sm text-red-700">Не удалось загрузить учебные программы.</p>
+      <button type="button" className={button} onClick={retry}>Повторить</button>
+    </div>}
+  </section>;
   if (!items.length) return null;
   const videoHost = lesson?.type === "video" && lesson.source === "link" ? new URL(lesson.url).hostname : "";
   const embed = lesson && ["youtu.be", "youtube.com", "www.youtube.com", "m.youtube.com", "player.vimeo.com"].includes(videoHost)
@@ -216,12 +219,13 @@ export function ProgramCatalog() {
     </> : <>
       <h2 className="text-lg font-semibold">Учебные программы</h2>
       <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        {items.map((program) => <li className="min-w-0" key={program.id}>
+        {items.map((program, index) => <li className="min-w-0" key={program.id}>
           <button type="button" className="w-full overflow-hidden rounded-lg border border-slate-200 bg-white text-left hover:border-orange-400"
             disabled={loading} onClick={() => void load<Overview>({ action: "overview", programId: program.id }, setOverview)}>
             {program.coverUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
-              <img src={program.coverUrl} alt="" loading="lazy" className="aspect-video w-full object-cover" />
+              <img src={program.coverUrl} alt="" loading={index === 0 ? "eager" : "lazy"}
+                fetchPriority={index === 0 ? "high" : undefined} className="aspect-video w-full object-cover" />
             ) : null}
             <span className="block break-words px-4 pt-4 font-semibold">{program.title}</span>
             <span className="block break-words px-4 pb-4 pt-1 text-sm text-slate-600">{program.description}</span>

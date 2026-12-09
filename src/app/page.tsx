@@ -53,6 +53,7 @@ import { TrackModal } from "@/components/TrackModal";
 import { UserLogin } from "@/components/UserLogin";
 import { PasswordChangeGate } from "@/components/PasswordChangeGate";
 import { useCourseAccessExpired } from "@/lib/use-course-access";
+import { useProgramCatalog } from "@/lib/use-program-catalog";
 import { currentCatalogItem } from "@/lib/current-catalog-item";
 import { ADMIN_EMAIL, auth, db } from "@/lib/firebase";
 import { isDelegatedAdmin } from "@/lib/admin-access";
@@ -238,6 +239,10 @@ export default function Home() {
   const canUsePlatform = hasAccess &&
     (isAdmin || accessUser?.passwordResetRequested !== true);
   const contentMembershipKey = JSON.stringify([user?.uid, accessUser?.trainingRole, accessUser?.groupIds, accessUser?.officeIds]);
+  const programScope = user && user.uid === accessUser?.id && canUsePlatform && !isAdmin ? contentMembershipKey : null;
+  const programCatalog = useProgramCatalog(programScope);
+  const showPrograms = activeTab === "tracks" && Boolean(programScope);
+  const prioritizePrograms = externalLearner && showPrograms && programCatalog.status === "loading";
   const catalogConfirmed = isAdmin || (canUsePlatform && confirmedCatalogScope === contentMembershipKey);
 
   useEffect(() => {
@@ -504,6 +509,7 @@ export default function Home() {
       }
       return;
     }
+    if (prioritizePrograms) return;
     let cancelled = false;
     let revision = 0;
     setConfirmedCatalogScope(null);
@@ -542,7 +548,7 @@ export default function Home() {
     const onVisible = () => { if (document.visibilityState === "visible") refresh(); };
     document.addEventListener("visibilitychange", onVisible);
     return () => { cancelled = true; document.removeEventListener("visibilitychange", onVisible); };
-  }, [canUsePlatform, isAdmin, user, contentMembershipKey]);
+  }, [canUsePlatform, isAdmin, user, contentMembershipKey, prioritizePrograms]);
 
   useEffect(() => {
     if (!catalogConfirmed) return;
@@ -740,6 +746,7 @@ export default function Home() {
     () => materials.filter((material) => !material.archived),
     [materials]
   );
+  const activeMaterialIds = useMemo(() => new Set(activeMaterials.map(({ id }) => id)), [activeMaterials]);
 
   const activeTracks = useMemo(
     () => tracks.filter((track) => !track.archived),
@@ -856,6 +863,9 @@ export default function Home() {
       : activeTab === "calendar"
         ? 0
         : visibleMaterials.length;
+  const showGeneralCatalog = !showPrograms || (catalogConfirmed && activeTracks.length > 0) ||
+    (programCatalog.status === "ready" && programCatalog.programs.length === 0);
+  const generalCatalogPending = isContentLoading || (!catalogConfirmed && !contentLoadError);
   const totalPages = Math.max(1, Math.ceil(visibleItemsCount / PAGE_SIZE));
   const currentPage = Math.min(page, totalPages);
   const startIndex = (currentPage - 1) * PAGE_SIZE;
@@ -865,9 +875,7 @@ export default function Home() {
   );
   const paginatedTracks = visibleTracks.slice(startIndex, startIndex + PAGE_SIZE);
   const isTrackCompleted = (track: LearningTrack) => {
-    const trackMaterials = track.materialIds.filter((id) =>
-      activeMaterials.some((material) => material.id === id)
-    );
+    const trackMaterials = track.materialIds.filter((id) => activeMaterialIds.has(id));
 
     return (
       trackMaterials.length > 0 &&
@@ -942,7 +950,7 @@ export default function Home() {
 
   return (
     <main className="min-h-screen overflow-x-hidden bg-slate-50">
-      {contentLoadError ? <p role="alert" className="bg-red-50 px-4 py-3 text-center text-sm text-red-700">Не удалось загрузить материалы. Обновите страницу и попробуйте ещё раз.</p> : null}
+      {contentLoadError && showGeneralCatalog ? <p role="alert" className="bg-red-50 px-4 py-3 text-center text-sm text-red-700">Не удалось загрузить материалы. Обновите страницу и попробуйте ещё раз.</p> : null}
       {isImpersonating ? (
         <div className="border-b border-orange-200 bg-orange-50 px-4 py-2 text-center text-sm text-slate-800">
           Вы вошли как {accessUser?.login || "сотрудник"} через администратора. Действия сохраняются от имени сотрудника.
@@ -1090,7 +1098,7 @@ export default function Home() {
           />
 
           <section className="min-w-0 space-y-5">
-            {activeTab === "tracks" && user && canUsePlatform && !isAdmin ? <ProgramCatalog key={contentMembershipKey} /> : null}
+            {showPrograms ? <ProgramCatalog key={contentMembershipKey} {...programCatalog} /> : null}
             {activeTab === "webinars" ? (
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div role="group" aria-label="Формат видео" className="flex max-w-full gap-1 overflow-x-auto rounded-lg bg-white p-1 ring-1 ring-slate-200">
@@ -1111,13 +1119,14 @@ export default function Home() {
                 </select>
               </div>
             ) : null}
+            {showGeneralCatalog && !contentLoadError ? <>
             <div className="flex min-h-5 items-center justify-between">
               <p className="text-sm font-medium text-slate-500">
-                {isContentLoading ? "Загружаем материалы..." : `Найдено: ${visibleItemsCount}`}
+                {generalCatalogPending ? "Загружаем материалы..." : `Найдено: ${visibleItemsCount}`}
               </p>
             </div>
 
-            {isContentLoading ? (
+            {generalCatalogPending ? (
               <div role="status" className="flex min-h-36 items-center justify-center gap-3 rounded-lg bg-white p-8 text-sm font-medium text-slate-600 shadow-sm ring-1 ring-slate-200/70">
                 <RefreshCw className="h-5 w-5 animate-spin text-[#ea6a00]" aria-hidden="true" />
                 Загружаем доступные материалы
@@ -1130,9 +1139,7 @@ export default function Home() {
                         key={track.id}
                         track={track}
                         count={
-                          track.materialIds.filter((id) =>
-                            activeMaterials.some((material) => material.id === id)
-                          ).length
+                          track.materialIds.filter((id) => activeMaterialIds.has(id)).length
                         }
                         isCompleted={isTrackCompleted(track)}
                         onOpen={openTrack}
@@ -1150,10 +1157,10 @@ export default function Home() {
             ) : (
               <div className="rounded-xl bg-white p-10 text-center shadow-sm ring-1 ring-slate-200/70">
                 <h2 className="text-lg font-semibold text-slate-950">
-                  Материалы не найдены
+                  {showPrograms && !search.trim() ? "Пока нет доступных программ и треков" : "Материалы не найдены"}
                 </h2>
                 <p className="mt-2 text-sm leading-6 text-slate-500">
-                  Попробуйте изменить фильтры или поисковый запрос.
+                  {showPrograms && !search.trim() ? "Если вам уже выдали доступ, обратитесь к куратору." : "Попробуйте изменить фильтры или поисковый запрос."}
                 </p>
               </div>
             )}
@@ -1178,6 +1185,7 @@ export default function Home() {
                 )}
               </div>
             ) : null}
+            </> : null}
           </section>
 
           </div>
