@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { ArrowRight, LockKeyhole, X } from "lucide-react";
+import { ArrowRight, ChevronRight, LockKeyhole, X } from "lucide-react";
 import type { programBlockTeaser } from "@/lib/program-blocks";
 
 type BlockTeaser = ReturnType<typeof programBlockTeaser>;
@@ -32,8 +32,11 @@ export function ProgramBlockList({ blocks, onOpen }: {
             <h3 className="min-w-0 break-words text-base font-semibold text-slate-950">{index + 1}. {block.title}</h3>
           </div>
           <p className="break-words text-sm leading-5 text-slate-600">{block.description}</p>
-          <details className="text-sm text-slate-700">
-            <summary className="cursor-pointer font-medium">Программа · {block.lessons.length} уроков</summary>
+          <details className="group text-sm text-slate-700">
+            <summary className="inline-flex min-h-10 cursor-pointer list-none items-center gap-2 rounded-md border border-slate-300 bg-white px-3 py-2 font-medium hover:border-orange-300 hover:bg-orange-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-600 [&::-webkit-details-marker]:hidden">
+              <ChevronRight size={16} aria-hidden className="shrink-0 transition-transform group-open:rotate-90" />
+              Программа · {block.lessons.length} уроков
+            </summary>
             <ol className="mt-2 list-decimal space-y-1 pl-5">
               {block.lessons.map((lesson, position) => <li key={position} className="break-words">{lesson.title}</li>)}
             </ol>
@@ -46,7 +49,7 @@ export function ProgramBlockList({ blocks, onOpen }: {
                 dialog.current?.showModal();
               }
             }} aria-label={`Открыть: ${block.title}`}
-              className="inline-flex items-center gap-2 rounded-md border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">
+              className="inline-flex min-h-10 items-center gap-2 rounded-md bg-orange-700 px-3 py-2 text-sm font-semibold text-white hover:bg-orange-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-600">
               {block.available ? <><ArrowRight size={16} aria-hidden /> Открыть блок</> : <><LockKeyhole size={16} aria-hidden /> Как открыть</>}
             </button>
           </div>
