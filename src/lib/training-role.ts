@@ -1,5 +1,5 @@
-import roleTokens from "@/config/training-role-tokens.json";
-import type { TrainingRole } from "@/types/access-user";
+import roleTokens from "../config/training-role-tokens.json";
+import type { TrainingRole } from "../types/access-user";
 
 const normalizeToken = (token: string) =>
   token.normalize("NFKC").trim().replace(/\s+/g, " ").replace(/ KZ$/i, "").toLocaleLowerCase();

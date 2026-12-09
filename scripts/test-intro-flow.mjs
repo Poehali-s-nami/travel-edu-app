@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { generateKeyPairSync } from "node:crypto";
+import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
@@ -88,6 +88,7 @@ test("local Intro flow: CRM import, first login and password change, catalog, ex
   const db = new DatabaseSync(":memory:");
   t.after(() => db.close());
   db.exec(readFileSync(new URL("../cloudflare/d1-worker/migrations/0001_initial.sql", import.meta.url), "utf8"));
+  db.exec(readFileSync(new URL("../cloudflare/d1-worker/migrations/0002_crm_import_jobs.sql", import.meta.url), "utf8"));
   let beforeD1Batch;
   env.DB = {
     prepare(sql) {
@@ -95,7 +96,8 @@ test("local Intro flow: CRM import, first login and password change, catalog, ex
         values: [],
         bind(...values) { this.values = values; return this; },
         async all() { return { results: db.prepare(sql).all(...this.values) }; },
-        async run() { return db.prepare(sql).run(...this.values); },
+        async first() { return db.prepare(sql).get(...this.values) ?? null; },
+        async run() { return { meta: db.prepare(sql).run(...this.values) }; },
       };
     },
     async batch(statements) {
@@ -162,6 +164,7 @@ test("local Intro flow: CRM import, first login and password change, catalog, ex
       }
       if (url.pathname === prefix + ":update") {
         assert.ok(accounts.has(body.localId));
+        if (typeof body.disableUser === "boolean") accounts.get(body.localId).disabled = body.disableUser;
         Object.assign(accounts.get(body.localId), body);
         return reply({ localId: body.localId });
       }
@@ -354,4 +357,30 @@ test("local Intro flow: CRM import, first login and password change, catalog, ex
   assert.equal((await signIn(personal)).status, 400);
   assert.equal((await catalog()).status, 401);
   assert.equal((await program("lesson", { trackId: "marketing", materialId: "marketing-video" })).status, 401);
+
+  const jobs = [];
+  env.CRM_IMPORT_JOB_KEY = randomBytes(32).toString("base64");
+  env.CRM_IMPORT_FIREBASE_SERVICE_ACCOUNT_JSON = account;
+  env.CRM_IMPORT_QUEUE = { async send(message) { jobs.push(message); } };
+  const servicePath = "/admin/crm-import-jobs";
+  const jobId = randomUUID();
+  const backgroundUsers = [imported, { crmId: "job-new-user", login: "qa.background@intro.invalid", displayName: "Background fixture",
+    active: true, crmUserTypes: ["Intro"] }];
+  const start = { action: "start", id: jobId, temporaryPassword: "FixtureQueue987", users: backgroundUsers };
+  assert.equal((await worker.fetch(request(servicePath, "", start), env)).status, 403);
+  assert.equal((await worker.fetch(request(servicePath, "admin-token", start), env)).status, 202);
+  assert.equal(accounts.has("job-new-user"), false);
+  const message = { body: jobs.shift(), acked: false, ack() { this.acked = true; }, retry() { assert.fail("Unexpected retry"); } };
+  await worker.queue({ messages: [message] }, env);
+  assert.equal(message.acked, true);
+  assert.equal(accounts.get(uid).password, personal);
+  assert.equal(accounts.get("job-new-user").password, "FixtureQueue987");
+  assert.ok(progress());
+  await worker.queue({ messages: [message] }, env);
+  const status = await worker.fetch(request(servicePath, "admin-token", { action: "status" }), env);
+  const { job } = await status.json();
+  assert.equal(job.status, "completed");
+  assert.equal(job.processed, 2);
+  assert.equal(job.result.created, 1);
+  assert.equal(job.result.updated, 1);
 });

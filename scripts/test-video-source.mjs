@@ -112,6 +112,7 @@ function loadReadyPrivatePlayer() {
       useState: () => [state.shift(), () => {}],
     },
     "@/lib/video-client": {},
+    "@/components/AdaptiveVideo": {},
   }).PrivateVideoPlayer;
 }
 

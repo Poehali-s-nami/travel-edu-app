@@ -72,6 +72,7 @@ import { TrackMaterialPicker } from "@/components/TrackMaterialPicker";
 import { AdminListSearch, matchesAdminSearch } from "@/components/AdminListSearch";
 import { TrainingGroupsWorkspace } from "@/components/TrainingGroupsWorkspace";
 import { ProgramsWorkspace } from "@/components/ProgramsWorkspace";
+import { CrmImportJobStatus, useCrmImportJob } from "@/components/CrmImportJobStatus";
 import { AUDIENCE_ROLES } from "@/lib/content-access";
 import { syncD1Documents } from "@/lib/d1-admin-sync";
 import {
@@ -94,6 +95,7 @@ import type { TrainingGroup } from "@/types/training-group";
 
 const CRM_IMPORT_BATCH_SIZE = 12;
 const CRM_IMPORT_REQUEST_SIZE = 1;
+const CRM_BACKGROUND_IMPORT = process.env.NEXT_PUBLIC_CRM_BACKGROUND_IMPORT === "1";
 const CRM_IMPORT_MAX_ATTEMPTS = 6;
 const CRM_IMPORT_CHECKPOINT_KEY = "psn-hub-crm-import-checkpoint-v1";
 
@@ -551,6 +553,7 @@ function AdminWorkspace({
   const [message, setMessage] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [section, setSection] = useState<"add" | "archive" | "users" | "groups" | "programs">("add");
+  const backgroundImport = useCrmImportJob(CRM_BACKGROUND_IMPORT && isAdmin ? user?.uid ?? null : null, isOpen && section === "users");
   const [addMode, setAddMode] = useState<AddMode>("menu");
   const [archiveMode, setArchiveMode] = useState<ArchiveMode>("webinars");
   const [archiveFilter, setArchiveFilter] = useState<ArchiveFilter>("active");
@@ -1242,6 +1245,27 @@ function AdminWorkspace({
       return;
     }
 
+    if (CRM_BACKGROUND_IMPORT) {
+      if (backgroundImport.active || backgroundImport.busy) {
+        setMessage("Сначала завершите текущий фоновый импорт.");
+        return;
+      }
+      const archiveMissing = importArchiveMissing && !importPreview.isActiveUsersReport;
+      const confirmation = archiveMissing
+        ? `Поставить в очередь ${importPreview.validUsers.length} записей и архивировать отсутствующих? Продолжайте только с полной CRM-выгрузкой.`
+        : `Поставить в очередь ${importPreview.validUsers.length} записей без архивации отсутствующих в файле?`;
+      if (!window.confirm(confirmation)) return;
+      const accepted = await backgroundImport.start(importFileIdentity.fileKey, importPreview.validUsers, importTemporaryPassword, {
+        archiveMissing, fullExportConfirmed: archiveMissing,
+        blockedCrmIdsWithoutLogin: importPreview.blockedCrmIdsWithoutLogin,
+      });
+      if (accepted) {
+        setImportTemporaryPassword("");
+        setMessage("Фоновое задание сохранено. Вкладку можно закрыть; результат будет в разделе «Пользователи».");
+      }
+      return;
+    }
+
     if (
       importArchiveMissing && !importPreview.isActiveUsersReport &&
       !window.confirm(
@@ -1704,6 +1728,8 @@ function AdminWorkspace({
                   tracks={tracks}
                 />
               ) : (
+                <>
+                {CRM_BACKGROUND_IMPORT ? <CrmImportJobStatus state={backgroundImport} /> : null}
                 <UsersWorkspace
                   canManageCredentials={user?.email === ADMIN_EMAIL}
                   users={accessUsers}
@@ -1715,7 +1741,7 @@ function AdminWorkspace({
                   importArchiveMissing={importArchiveMissing}
                   importTemporaryPassword={importTemporaryPassword}
                   lastImport={lastImport}
-                  isSubmitting={isSubmitting}
+                  isSubmitting={isSubmitting || backgroundImport.busy}
                   onManualUserChange={setManualUserForm}
                   onManualUserSubmit={handleManualUserSubmit}
                   onImportArchiveMissingChange={setImportArchiveMissing}
@@ -1723,6 +1749,7 @@ function AdminWorkspace({
                   onImportFile={handleImportFile}
                   onWebImportSubmit={handleWebImportSubmit}
                 />
+                </>
               )}
 
               {message ? (

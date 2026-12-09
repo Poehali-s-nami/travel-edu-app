@@ -1,0 +1,28 @@
+name = "psn-hub-crm-local"
+main = "src/index.ts"
+compatibility_date = "2026-10-20"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = false
+preview_urls = false
+
+[vars]
+FIREBASE_PROJECT_ID = "psn-hub-video-staging"
+ADMIN_EMAIL = "video-stage-admin@example.com"
+ALLOWED_ORIGINS = "http://127.0.0.1:3000"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "psn-hub-crm-local"
+database_id = "00000000-0000-0000-0000-000000000001"
+migrations_dir = "migrations"
+
+[[queues.producers]]
+binding = "CRM_IMPORT_QUEUE"
+queue = "psn-hub-crm-local"
+
+[[queues.consumers]]
+queue = "psn-hub-crm-local"
+max_batch_size = 1
+max_batch_timeout = 1
+max_concurrency = 1
+max_retries = 8

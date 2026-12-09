@@ -24,6 +24,7 @@ migrations_dir = "migrations"
 [vars]
 VIDEO_BUCKET = "psnhub"
 VIDEO_REGION = "fsn1"
+VIDEO_ADAPTIVE_IDS = "37e4d0a2-14b4-67f6-333e-f63c11156925"
 FIREBASE_PROJECT_ID = "travel-edu-app"
 FIREBASE_API_KEY = "AIzaSyBvX9x2IFLzG5nf8akzWmzLuv7r442XiKY"
 ADMIN_EMAIL = "psnkzeducation@gmail.com"

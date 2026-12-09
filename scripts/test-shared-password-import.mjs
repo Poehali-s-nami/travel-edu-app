@@ -37,17 +37,20 @@ const dictionary = JSON.parse(readFileSync(
   new URL("../src/config/training-role-tokens.json", import.meta.url), "utf8"
 ));
 const trainingRole = compile("../src/lib/training-role.ts", {
-  "@/config/training-role-tokens.json": dictionary
+  "../config/training-role-tokens.json": dictionary
 });
 const trainingGroups = compile("../src/lib/training-groups.ts", {});
+const importer = compile("../src/lib/crm-import-engine.ts", {
+  "./training-role": trainingRole,
+  "./admin-access": compile("../src/lib/admin-access.ts"),
+  "./training-groups": trainingGroups
+});
 const { POST } = compile("../src/app/api/admin/import-users/route.ts", {
   "next/server": { NextResponse: { json: (data, options = {}) => ({
     data,
     status: options.status ?? 200
   }) } },
-  "@/lib/training-role": trainingRole,
-  "@/lib/admin-access": compile("../src/lib/admin-access.ts"),
-  "@/lib/training-groups": trainingGroups
+  "@/lib/crm-import-engine": importer
 });
 
 function ok(data = {}) {
@@ -139,7 +142,7 @@ function setup({ profiles = [], authUsers = [], failCommit = false, failPassword
     }
     if (url.endsWith("documents:commit")) {
       commits.push(body);
-      if (!failCommit) onCommit?.(profiles, body);
+      onCommit?.(profiles, body);
       return failCommit ? fail() : ok();
     }
     throw new Error(`Unexpected URL: ${url}`);
@@ -608,4 +611,13 @@ test("Auth account is removed if Firestore commit fails", async () => {
   assert.equal(state.created.length, 1);
   assert.equal(state.deleted[0].localId, "crm-1");
   assert.equal(state.auth.size, 0);
+});
+
+test("an ambiguous commit response does not delete an account already attached to its profile", async () => {
+  const state = setup({ failCommit: true, onCommit: (profiles) => profiles.push(profile("crm-1", "first")) });
+  const response = await importUsers([user("crm-1", "first")]);
+  assert.equal(response.status, 500);
+  assert.equal(state.created.length, 1);
+  assert.equal(state.deleted.length, 0);
+  assert.equal(state.auth.size, 1);
 });

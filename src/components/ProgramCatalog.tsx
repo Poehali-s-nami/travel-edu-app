@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ArrowLeft, CheckCircle2, ExternalLink, FileText, LoaderCircle, X } from "lucide-react";
 import { ProgramBlockList } from "@/components/ProgramBlockList";
+import { AdaptiveVideo } from "@/components/AdaptiveVideo";
 import { TrackLessonList } from "@/components/TrackLessonList";
 import { VideoPoster } from "@/components/VideoPoster";
 import { coverImageSrc } from "@/lib/cover-image";
@@ -15,7 +16,7 @@ import { getYouTubeEmbedUrl, withEmbedAutoplay } from "@/lib/youtube";
 
 type Overview = { program: ProgramSummary; blocks: ReturnType<typeof programBlockTeaser>[] };
 type Block = ProgramBlockContent & { id: string };
-type Lesson = { id: string; title: string; description: string; source: "private-video" | "link"; type: "video" | "file"; url: string; coverUrl?: string; expiresAtMs: number | null };
+type Lesson = { id: string; title: string; description: string; source: "private-video" | "link"; type: "video" | "file"; url: string; adaptiveUrl?: string; coverUrl?: string; expiresAtMs: number | null };
 const button = "inline-flex items-center gap-2 rounded-md border border-slate-200 bg-white px-3 py-2 text-left text-sm font-medium text-slate-800 hover:bg-orange-50";
 
 function BlockDialog({ title, description, footer, children, onBack, onClose }: {
@@ -195,9 +196,7 @@ export function ProgramCatalog({ programs: items, status, retry }: {
         {lesson.type === "video" ? <div className="aspect-video overflow-hidden rounded-lg bg-black">
           <VideoPoster key={JSON.stringify([lesson.id, lesson.url, cover])} title={lesson.title} coverUrl={cover}>
             {(started) => lesson.source === "private-video"
-              ? <video src={lesson.url} poster={cover} autoPlay={started} controls controlsList="nodownload"
-                preload="metadata" playsInline aria-label={lesson.title} className="h-full w-full bg-black"
-                onContextMenu={(event) => event.preventDefault()} />
+              ? <AdaptiveVideo url={lesson.url} adaptiveUrl={lesson.adaptiveUrl} poster={cover} title={lesson.title} autoPlay={started} />
               : embed ? <iframe src={started ? withEmbedAutoplay(embed) : embed} className="h-full w-full"
                   title={lesson.title} allow="autoplay; encrypted-media; picture-in-picture" allowFullScreen />
               : <div className="flex h-full items-center justify-center"><a className={button} href={lesson.url}

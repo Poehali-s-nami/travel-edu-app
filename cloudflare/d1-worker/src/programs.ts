@@ -13,6 +13,7 @@ type Storage = {
   readCompleted: (materialIds: string[]) => Promise<Set<string>>;
   complete: (materialId: string, title: string) => Promise<void>;
   sign: (key: string, expiresIn: number) => Promise<string | null>;
+  signAdaptive?: (key: string, expiresIn: number) => Promise<string | null>;
 };
 
 const plain = (value: unknown) => typeof value === "string" ? value : "";
@@ -126,11 +127,12 @@ export async function programResponse(input: Row, profile: Row | null, storage: 
   const remaining = Math.min(900, Math.floor((expiresAt - now()) / 1000));
   if (remaining < 1) return denied;
   const url = key ? await storage.sign(key, remaining) : httpsUrl(material.url);
+  const adaptiveUrl = key && url ? await storage.signAdaptive?.(key, remaining) : undefined;
   if (deadline(block) === null) return denied;
   if (!url) return { status: 503, body: { message: "Не удалось открыть материал." } };
   return ok({
     title: plain(material.title), description: plain(material.description), type: material.type,
-    source: key ? "private-video" : "link", url,
+    source: key ? "private-video" : "link", url, ...(adaptiveUrl ? { adaptiveUrl } : {}),
     coverUrl: httpsUrl(material.coverUrl),
     expiresAtMs: Number.isFinite(expiresAt) ? expiresAt : null,
   });

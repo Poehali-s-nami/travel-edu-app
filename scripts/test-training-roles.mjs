@@ -11,7 +11,7 @@ const compiled = ts.transpileModule(source, {
 const module = { exports: {} };
 new Function("require", "module", "exports", compiled)(
   (name) => {
-    if (name === "@/config/training-role-tokens.json") return dictionary;
+    if (name === "../config/training-role-tokens.json") return dictionary;
     throw new Error(`Unexpected import: ${name}`);
   },
   module,

@@ -10,12 +10,16 @@ import { officeGroupId } from "../../../src/lib/training-groups";
 import { programResponse, validProgramId } from "./programs";
 import { publishedProgramContent } from "../../../src/lib/program-blocks";
 import { isDelegatedAdmin, isPasswordSession } from "../../../src/lib/admin-access";
+import { createCrmImporter } from "../../../src/lib/crm-import-engine";
+import { crmImportJobs, expireCrmJobs, processCrmImportMessage, type CrmImportJobEnv, type CrmImportMessage } from "./crm-import-jobs";
+import { adaptiveVideoUrl, serveAdaptiveVideo, type AdaptiveVideoEnv } from "./adaptive-video";
 
-interface Env extends VideoStorageEnv {
+interface Env extends VideoStorageEnv, AdaptiveVideoEnv, CrmImportJobEnv {
   DB: D1Database;
   FIREBASE_PROJECT_ID: string;
   FIREBASE_API_KEY: string;
   FIREBASE_SERVICE_ACCOUNT_JSON: string;
+  CRM_IMPORT_FIREBASE_SERVICE_ACCOUNT_JSON?: string;
   ADMIN_EMAIL: string;
   ALLOWED_ORIGINS: string;
 }
@@ -844,7 +848,8 @@ async function playbackVideo(request: Request, env: Env, headers: HeadersInit) {
   const expiresIn = Math.min(900, remaining);
   if (expiresIn < 1) return denied();
   const url = await signVideo(env, key, "GET", expiresIn);
-  return url ? json({ url }, 200, headers) : json({ message: "Видеохранилище ещё не подключено." }, 503, headers);
+  const adaptiveUrl = url ? await adaptiveVideoUrl(env, key, expiresIn, request.url) : null;
+  return url ? json({ url, ...(adaptiveUrl ? { adaptiveUrl } : {}) }, 200, headers) : json({ message: "Видеохранилище ещё не подключено." }, 503, headers);
 }
 
 async function programBatch(env: Env, token: string, paths: string[], mask?: string[]) {
@@ -952,6 +957,7 @@ async function programs(request: Request, env: Env, headers: HeadersInit, ctx?: 
     },
     complete: (materialId, title) => completeProgramLesson(env, token, uid, materialId, title, ctx),
     sign: (key, expiresIn) => signVideo(env, key, "GET", expiresIn),
+    signAdaptive: (key, expiresIn) => adaptiveVideoUrl(env, key, expiresIn, request.url),
   });
   return json(result.body, result.status, headers);
 }
@@ -1011,7 +1017,7 @@ export default {
         status: 204,
         headers: {
           ...headers,
-          "access-control-allow-headers": "authorization,content-type",
+          "access-control-allow-headers": "authorization,content-type,range",
           "access-control-allow-methods": "GET,POST,OPTIONS",
           "access-control-max-age": "86400"
         }
@@ -1024,6 +1030,9 @@ export default {
       }
       if (request.method === "GET" && url.pathname === "/v1/catalog") {
         return await catalog(request, env, headers);
+      }
+      if (request.method === "GET" && url.pathname.startsWith("/v1/adaptive/")) {
+        return await serveAdaptiveVideo(request, env, headers);
       }
       if (request.method === "POST" && url.pathname === "/v1/programs") {
         return await programs(request, env, { ...headers, "cache-control": "private, no-store" }, ctx);
@@ -1052,6 +1061,13 @@ export default {
       if (request.method === "POST" && url.pathname === "/admin/sync-documents") {
         return await syncDocuments(request, env, headers);
       }
+      if (request.method === "POST" && url.pathname === "/admin/crm-import-jobs") {
+        const privateHeaders = { ...headers, "cache-control": "private, no-store" };
+        const admin = await verifyAdmin(request, env);
+        if (!admin?.localId) return json({ message: "Нет прав администратора." }, 403, privateHeaders);
+        if (!crmImportCredentials(env)) return json({ message: "Для фонового импорта не настроен отдельный сервисный аккаунт." }, 503, privateHeaders);
+        return await crmImportJobs(request, env, admin.localId, privateHeaders);
+      }
       if (request.method === "POST" && url.pathname === "/v1/confirmed-view") {
         return await syncConfirmedView(request, env, headers);
       }
@@ -1073,8 +1089,42 @@ export default {
       return json({ message: "Временная ошибка сервиса данных." }, 503, headers);
     }
   },
+  async queue(batch: MessageBatch<CrmImportMessage>, env: Env) {
+    const credentials = crmImportCredentials(env);
+    if (!credentials) {
+      for (const message of batch.messages) message.retry({ delaySeconds: 180 });
+      return;
+    }
+    const importer = createCrmImporter({ adminEmail: env.ADMIN_EMAIL, apiKey: env.FIREBASE_API_KEY,
+      projectId: env.FIREBASE_PROJECT_ID, serviceAccountJson: credentials, background: true });
+    for (const message of batch.messages) {
+      try {
+        const result = await processCrmImportMessage(env, message.body, {
+          canContinue: importer.canContinue,
+          importBatch: importer.importBatch,
+          syncGroups: async (ids) => {
+            const token = await firestoreToken(env);
+            const records = await Promise.all(ids.map((id) => readFirestoreDocument(env, token, "trainingGroups", id)));
+            const groups = records.filter((record): record is FirestoreDocument => record !== null);
+            if (groups.length !== ids.length) throw new Error("Office group missing after import");
+            await savePage(env, "trainingGroups", groups, await ensureLiveSyncRun(env, "trainingGroups", "crm-background-import"));
+          },
+        });
+        if (result === "retry" || result === "wait") message.retry({ delaySeconds: result === "wait" ? 180 : 15 });
+        else message.ack();
+      } catch {
+        message.retry({ delaySeconds: 30 });
+      }
+    }
+  },
   async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext) {
     ctx.waitUntil(scheduledServiceCollectionSync(env));
+    if (env.CRM_IMPORT_QUEUE) ctx.waitUntil(expireCrmJobs(env));
   }
 };
+
+function crmImportCredentials(env: Env) {
+  return env.CRM_IMPORT_FIREBASE_SERVICE_ACCOUNT_JSON ||
+    (env.FIREBASE_PROJECT_ID === "psn-hub-video-staging" ? env.FIREBASE_SERVICE_ACCOUNT_JSON : "");
+}
 
