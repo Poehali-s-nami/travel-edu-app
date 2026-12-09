@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { CheckCircle2, ExternalLink, Share2, X } from "lucide-react";
 import { getYouTubeEmbedUrl, withEmbedAutoplay } from "@/lib/youtube";
 import { coverImageSrc } from "@/lib/cover-image";
+import { getFilePreviewUrl, getGoogleDrivePreviewUrl } from "@/lib/file-preview";
 import { videoObjectKey } from "@/lib/video-reference";
 import { PrivateVideoPlayer } from "@/components/PrivateVideoPlayer";
 import { VideoPoster } from "@/components/VideoPoster";
@@ -17,64 +18,8 @@ type ContentModalProps = {
   onOpenTest?: (url: string) => void;
 };
 
-function getGoogleDrivePreviewUrl(url: string) {
-  try {
-    const parsedUrl = new URL(url.trim());
-    const driveFileMatch = parsedUrl.pathname.match(/^\/file\/d\/([^/]+)/);
-
-    if (parsedUrl.hostname === "drive.google.com" && driveFileMatch) {
-      return `https://drive.google.com/file/d/${driveFileMatch[1]}/preview`;
-    }
-  } catch {
-    return null;
-  }
-
-  return null;
-}
-
 function getVideoPreviewUrl(url: string) {
   return getGoogleDrivePreviewUrl(url) ?? getYouTubeEmbedUrl(url);
-}
-
-function getFilePreviewUrl(url: string, format: string) {
-  const sourceUrl = url.trim();
-
-  try {
-    const parsedUrl = new URL(sourceUrl);
-    const hostname = parsedUrl.hostname.toLowerCase();
-
-    if (
-      hostname === "docs.google.com" &&
-      parsedUrl.pathname.startsWith("/viewer")
-    ) {
-      return sourceUrl;
-    }
-
-    const drivePreviewUrl = getGoogleDrivePreviewUrl(sourceUrl);
-    if (drivePreviewUrl) {
-      return drivePreviewUrl;
-    }
-
-    const googleDocumentMatch = parsedUrl.pathname.match(
-      /^\/(document|spreadsheets|presentation)\/d\/([^/]+)/
-    );
-    if (hostname === "docs.google.com" && googleDocumentMatch) {
-      return `https://docs.google.com/${googleDocumentMatch[1]}/d/${googleDocumentMatch[2]}/preview`;
-    }
-
-    if (
-      format.toLowerCase().includes("pdf") ||
-      parsedUrl.pathname.toLowerCase().endsWith(".pdf")
-    ) {
-      return sourceUrl;
-    }
-  } catch {
-    return sourceUrl;
-  }
-
-  return `https://docs.google.com/viewer?url=${encodeURIComponent(
-    sourceUrl
-  )}&embedded=true`;
 }
 
 async function shareLink(url: string, title: string) {
@@ -161,7 +106,7 @@ export function ContentModal({
               <VideoPoster key={JSON.stringify([material.id, material.url, coverUrl])} title={material.title} coverUrl={coverUrl}>
                 {(started) => privateVideo
                   ? <PrivateVideoPlayer id={material.id} title={material.title} poster={coverUrl} autoPlay={started} />
-                  : <iframe src={started ? withEmbedAutoplay(previewUrl) : previewUrl} title={material.title} className="h-full w-full"
+                  : <iframe src={started && previewUrl ? withEmbedAutoplay(previewUrl) : previewUrl} title={material.title} className="h-full w-full"
                     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowFullScreen />}
               </VideoPoster>
             ) : <iframe src={previewUrl} title={material.title} className="h-full w-full" allowFullScreen />}

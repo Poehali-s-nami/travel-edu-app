@@ -7,6 +7,7 @@ import { ProgramBlockList } from "@/components/ProgramBlockList";
 import { TrackLessonList } from "@/components/TrackLessonList";
 import { VideoPoster } from "@/components/VideoPoster";
 import { coverImageSrc } from "@/lib/cover-image";
+import { getFilePreviewUrl } from "@/lib/file-preview";
 import type { ProgramBlockContent, ProgramLessonRow, programBlockTeaser } from "@/lib/program-blocks";
 import { videoRequest } from "@/lib/video-client";
 import { getYouTubeEmbedUrl, withEmbedAutoplay } from "@/lib/youtube";
@@ -152,6 +153,7 @@ export function ProgramCatalog() {
   const embed = lesson && ["youtu.be", "youtube.com", "www.youtube.com", "m.youtube.com", "player.vimeo.com"].includes(videoHost)
     ? getYouTubeEmbedUrl(lesson.url) : null;
   const cover = coverImageSrc(lesson?.coverUrl);
+  const filePreview = lesson?.type === "file" ? getFilePreviewUrl(lesson.url) : undefined;
   const completed = new Set(block?.lessons.filter((item) => item.completed || completion[progressKey(item.id)] === "confirmed").map(({ id }) => id));
   const pending = new Set(block?.lessons.filter((item) => !completed.has(item.id) && completion[progressKey(item.id)] === "pending").map(({ id }) => id));
   const lessonCompleted = Boolean(lesson && completed.has(lesson.id));
@@ -198,7 +200,11 @@ export function ProgramCatalog() {
               : <div className="flex h-full items-center justify-center"><a className={button} href={lesson.url}
                   target="_blank" rel="noreferrer"><ExternalLink size={16} aria-hidden /> Открыть видео</a></div>}
           </VideoPoster>
-        </div> : <a className={button} href={lesson.url} target="_blank" rel="noreferrer"><FileText size={16} aria-hidden /> Открыть материал</a>}
+        </div> : <div className="flex h-full min-h-0 flex-col items-start gap-3">
+          <a className={button} href={lesson.url} target="_blank" rel="noreferrer"><FileText size={16} aria-hidden /> Открыть в новой вкладке</a>
+          {filePreview ? <iframe src={filePreview} title={`Предпросмотр: ${lesson.title}`} referrerPolicy="no-referrer"
+            className="min-h-[clamp(10rem,36dvh,16rem)] w-full flex-1 rounded-lg border border-slate-200 bg-slate-50" allowFullScreen /> : null}
+        </div>}
         </> : selectedLesson ? <>
           {loading ? <p role="status" className="flex items-center gap-2 text-sm text-slate-600"><LoaderCircle size={16} className="animate-spin" aria-hidden /> Загружаем материал…</p> : null}
           {error ? <><p role="alert" className="text-sm text-red-700">{error}</p>

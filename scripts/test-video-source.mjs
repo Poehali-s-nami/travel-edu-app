@@ -22,6 +22,8 @@ function load(path, dependencies = {}) {
 const reference = load("../src/lib/video-reference.ts");
 const coverImage = load("../src/lib/cover-image.ts");
 const youtube = load("../src/lib/youtube.ts");
+const filePreview = load("../src/lib/file-preview.ts");
+const { getFilePreviewUrl } = filePreview;
 const coverUrl = "https://api.example.invalid/covers/12345678-abcd-4321-8888-123456789abc.webp";
 const { VideoPoster } = load("../src/components/VideoPoster.tsx", {
   "next/image": { default: ({ src, alt }) => createElement("img", { src, alt }) }
@@ -34,6 +36,15 @@ const { CoverField } = load("../src/components/CoverField.tsx", {
 const { VideoSourceField } = load("../src/components/VideoSourceField.tsx", {
   "@/lib/video-reference": reference,
   "@/components/VideoUpload": { VideoUpload: () => createElement("input", { type: "file" }) }
+});
+
+test("handouts retain their Drive access key and use the embeddable preview URL", () => {
+  assert.equal(getFilePreviewUrl("https://drive.google.com/file/d/example_1/view?usp=sharing&resourcekey=example-key"),
+    "https://drive.google.com/file/d/example_1/preview?resourcekey=example-key");
+  assert.equal(getFilePreviewUrl("https://docs.google.com/document/d/example_2/edit"),
+    "https://docs.google.com/document/d/example_2/preview");
+  assert.equal(getFilePreviewUrl("https://example.invalid/handout.PDF"), "https://example.invalid/handout.PDF");
+  assert.equal(getFilePreviewUrl("javascript:alert(1)"), undefined);
 });
 
 test("only the active source is rendered; file upload is gated by the pilot flag", () => {
@@ -125,6 +136,7 @@ test("legacy lessons keep their embedded player alongside private video lessons"
     "@/lib/video-reference": reference,
     "@/lib/youtube": youtube,
     "@/lib/cover-image": coverImage,
+    "@/lib/file-preview": filePreview,
     "@/components/VideoPoster": { VideoPoster },
     "@/components/PrivateVideoPlayer": { PrivateVideoPlayer: () => createElement("video", { controls: true }) },
   });
