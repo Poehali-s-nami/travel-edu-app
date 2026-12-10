@@ -6,6 +6,7 @@ const sourceKey = new RegExp(`^lessons/(${uuidSource})\\.mp4$`);
 const pathPattern = new RegExp(`^/v1/adaptive/(${uuidSource})/(\\d{10})/([0-9a-f]{64})/(master\\.m3u8|(?:480p|720p|1080p)/(?:index\\.m3u8|part-\\d{5}\\.ts))$`);
 const encoder = new TextEncoder();
 const manifestLimit = 80_000;
+const playbackWindowSeconds = 35 * 60;
 
 function enabled(env: AdaptiveVideoEnv, id: string) {
   return Boolean(env.VIDEO_ADAPTIVE_IDS?.split(",").some((item) => item.trim() === id));
@@ -19,8 +20,9 @@ function scope(id: string, expires: number) { return encoder.encode(`psnhub:adap
 
 export async function adaptiveVideoUrl(env: AdaptiveVideoEnv, key: string, expiresIn: number, origin: string, now = Date.now()) {
   const id = sourceKey.exec(key)?.[1];
-  if (!id || !enabled(env, id) || !env.VIDEO_HETZNER_SECRET_KEY || !Number.isFinite(expiresIn) || expiresIn < 1) return null;
-  const expires = Math.floor(now / 1000) + Math.min(900, Math.floor(expiresIn));
+  const lifetime = Math.min(playbackWindowSeconds, Math.floor(expiresIn));
+  if (!id || !enabled(env, id) || !env.VIDEO_HETZNER_SECRET_KEY || !Number.isFinite(lifetime) || lifetime < 1) return null;
+  const expires = Math.floor(now / 1000) + lifetime;
   const signature = new Uint8Array(await crypto.subtle.sign("HMAC", await signatureKey(env.VIDEO_HETZNER_SECRET_KEY), scope(id, expires)));
   const digest = Array.from(signature, (byte) => byte.toString(16).padStart(2, "0")).join("");
   return new URL(`/v1/adaptive/${id}/${expires}/${digest}/master.m3u8`, origin).href;
@@ -45,7 +47,7 @@ export async function serveAdaptiveVideo(request: Request, env: AdaptiveVideoEnv
   const [, id, timestamp, digest, resource] = match;
   const expires = Number(timestamp);
   const remaining = expires - Math.floor(now / 1000);
-  if (!enabled(env, id) || remaining <= 0 || remaining > 900) return respond(403);
+  if (!enabled(env, id) || remaining <= 0 || remaining > playbackWindowSeconds) return respond(403);
   const signature = Uint8Array.from(digest.match(/../g)!, (hex) => Number.parseInt(hex, 16));
   if (!(await crypto.subtle.verify("HMAC", await signatureKey(env.VIDEO_HETZNER_SECRET_KEY), signature, scope(id, expires)))) return respond(403);
   const signed = await signStorageObject(env, `adaptive/v1/${id}/${resource}`, "GET", Math.min(remaining, 90));

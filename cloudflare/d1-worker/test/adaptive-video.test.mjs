@@ -50,3 +50,14 @@ test("the signed prefix serves only local playlists and streams private segments
   master = master.replace("480p/index.m3u8", "https://example.invalid/leak.m3u8");
   assert.equal((await serveAdaptiveVideo(new Request(url), env, {})).status, 502);
 });
+
+test("the adaptive playback window covers a long lesson without widening the storage signature", async (t) => {
+  t.mock.method(globalThis, "fetch", async (input) => {
+    assert.equal(new URL(input).searchParams.get("X-Amz-Expires"), "90");
+    return new Response("#EXTM3U\n480p/index.m3u8\n");
+  });
+  const now = Date.now();
+  const url = await adaptiveVideoUrl(env, `lessons/${id}.mp4`, Infinity, origin, now);
+  assert.equal((await serveAdaptiveVideo(new Request(url), env, {}, now + 26 * 60_000)).status, 200);
+  assert.equal((await serveAdaptiveVideo(new Request(url), env, {}, now + 35 * 60_000)).status, 403);
+});

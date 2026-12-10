@@ -124,9 +124,9 @@ export async function programResponse(input: Row, profile: Row | null, storage: 
     return ok({ materialId, completed: true });
   }
   const key = material.type === "video" ? videoObjectKey(material.url) : null;
-  const remaining = Math.min(900, Math.floor((expiresAt - now()) / 1000));
+  const remaining = Math.floor((expiresAt - now()) / 1000);
   if (remaining < 1) return denied;
-  const url = key ? await storage.sign(key, remaining) : httpsUrl(material.url);
+  const url = key ? await storage.sign(key, Math.min(900, remaining)) : httpsUrl(material.url);
   const adaptiveUrl = key && url ? await storage.signAdaptive?.(key, remaining) : undefined;
   if (deadline(block) === null) return denied;
   if (!url) return { status: 503, body: { message: "Не удалось открыть материал." } };

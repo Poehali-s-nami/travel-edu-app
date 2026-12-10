@@ -844,11 +844,11 @@ async function playbackVideo(request: Request, env: Env, headers: HeadersInit) {
   const remaining = profile?.trainingRole === "EXTERNAL"
     && typeof profile.accessExpiresAtMs === "number"
     ? Math.floor((profile.accessExpiresAtMs - Date.now()) / 1000)
-    : 900;
+    : Infinity;
   const expiresIn = Math.min(900, remaining);
   if (expiresIn < 1) return denied();
   const url = await signVideo(env, key, "GET", expiresIn);
-  const adaptiveUrl = url ? await adaptiveVideoUrl(env, key, expiresIn, request.url) : null;
+  const adaptiveUrl = url ? await adaptiveVideoUrl(env, key, remaining, request.url) : null;
   return url ? json({ url, ...(adaptiveUrl ? { adaptiveUrl } : {}) }, 200, headers) : json({ message: "Видеохранилище ещё не подключено." }, 503, headers);
 }
 
