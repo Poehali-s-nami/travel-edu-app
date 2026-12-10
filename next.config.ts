@@ -4,6 +4,9 @@ const nextConfig: NextConfig = {
   env: {
     NEXT_PUBLIC_VIDEO_PILOT:
       process.env.NEXT_PUBLIC_VIDEO_PILOT ??
+      (process.env.CF_PAGES === "1" && process.env.CF_PAGES_BRANCH === "main" ? "1" : "0"),
+    NEXT_PUBLIC_CRM_BACKGROUND_IMPORT:
+      process.env.NEXT_PUBLIC_CRM_BACKGROUND_IMPORT ??
       (process.env.CF_PAGES === "1" && process.env.CF_PAGES_BRANCH === "main" ? "1" : "0")
   },
   async headers() {
