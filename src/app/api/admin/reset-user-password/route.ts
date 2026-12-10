@@ -7,6 +7,19 @@ const apiKey = process.env.NEXT_PUBLIC_FIREBASE_API_KEY ?? "AIzaSyBvX9x2IFLzG5nf
 const adminEmail = process.env.NEXT_PUBLIC_ADMIN_EMAIL ?? "psnkzeducation@gmail.com";
 const passwordPattern = /^(?=.*\p{L})(?=.*\d).{6,}$/u;
 
+function recentlySignedIn(idToken: string) {
+  try {
+    const payload = idToken.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    const claims = JSON.parse(atob(payload)) as { auth_time?: number; firebase?: { sign_in_provider?: string }; psnImpersonation?: boolean };
+    const now = Math.floor(Date.now() / 1000);
+    const provider = claims.firebase?.sign_in_provider;
+    return (provider === "password" || provider === "google.com") && claims.psnImpersonation !== true &&
+      typeof claims.auth_time === "number" && claims.auth_time >= now - 600 && claims.auth_time <= now + 30;
+  } catch {
+    return false;
+  }
+}
+
 function response(message: string, status: number) {
   return NextResponse.json({ message }, { status, headers: { "cache-control": "no-store" } });
 }
@@ -60,7 +73,7 @@ export async function POST(request: NextRequest) {
     const idToken = (request.headers.get("authorization") ?? "").replace(/^Bearer\s+/, "");
     const { uid, password } = (await request.json()) as { uid?: string; password?: string };
     if (!idToken) return response("Требуется вход администратора.", 401);
-    if (!uid || !/^[\w-]{1,128}$/.test(uid) || typeof password !== "string" || !passwordPattern.test(password)) {
+    if (!uid || !/^[\w-]{1,128}$/.test(uid) || typeof password !== "string" || password.length > 128 || !passwordPattern.test(password)) {
       return response("Проверьте пользователя и временный пароль: минимум 6 символов, буква и цифра.", 400);
     }
 
@@ -71,7 +84,7 @@ export async function POST(request: NextRequest) {
     });
     if (!verified.ok) return response("Сессия недействительна.", 401);
     const admin = ((await verified.json()) as { users?: Array<{ email?: string; disabled?: boolean; localId?: string }> }).users?.[0];
-    if (!admin || admin.disabled || admin.email?.toLowerCase() !== adminEmail.toLowerCase() || admin.localId === uid) {
+    if (!admin?.localId || admin.disabled || admin.email?.toLowerCase() !== adminEmail.toLowerCase() || admin.localId === uid) {
       return response("Нет прав для сброса пароля.", 403);
     }
 
@@ -88,7 +101,13 @@ export async function POST(request: NextRequest) {
       claimState?: { stringValue?: string };
       hubAdmin?: { booleanValue?: boolean };
     } };
-    if (record.fields?.hubAdmin?.booleanValue === true) return response("Пароль администратора нельзя сбросить здесь.", 403);
+    const delegatedAdmin = record.fields?.hubAdmin?.booleanValue === true;
+    if (delegatedAdmin && !recentlySignedIn(idToken)) {
+      return response("Выйдите и снова войдите как владелец Хаба, затем повторите сброс.", 403);
+    }
+    if (delegatedAdmin && password.length < 12) {
+      return response("Временный пароль администратора должен содержать не менее 12 символов.", 400);
+    }
     if (record.fields?.active?.booleanValue !== true || record.fields?.archived?.booleanValue === true) {
       return response("Сначала активируйте пользователя.", 400);
     }

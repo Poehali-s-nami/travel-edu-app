@@ -1731,7 +1731,7 @@ function AdminWorkspace({
                 <>
                 {CRM_BACKGROUND_IMPORT ? <CrmImportJobStatus state={backgroundImport} /> : null}
                 <UsersWorkspace
-                  canManageCredentials={user?.email === ADMIN_EMAIL}
+                  credentialOwnerId={user?.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase() ? user.uid : null}
                   users={accessUsers}
                   onUpdate={updateAccessUser}
                   manualUserForm={manualUserForm}
@@ -2601,7 +2601,7 @@ function D1ReconciliationPanel() {
 
 function UsersWorkspace({
   users,
-  canManageCredentials,
+  credentialOwnerId,
   onUpdate,
   manualUserForm,
   trainingGroups,
@@ -2619,7 +2619,7 @@ function UsersWorkspace({
   onWebImportSubmit
 }: {
   users: AccessUser[];
-  canManageCredentials: boolean;
+  credentialOwnerId: string | null;
   onUpdate: (id: string, payload: Partial<AccessUser>) => Promise<void>;
   manualUserForm: typeof initialManualUserForm;
   trainingGroups: TrainingGroup[];
@@ -2819,7 +2819,7 @@ function UsersWorkspace({
             <UserEditor
               key={selectedUser.id}
               accessUser={selectedUser}
-              canManageCredentials={canManageCredentials && selectedUser.hubAdmin !== true}
+              canManageCredentials={Boolean(credentialOwnerId && credentialOwnerId !== selectedUser.id)}
               onUpdate={onUpdate}
             />
           ) : (
@@ -2847,6 +2847,9 @@ function UserEditor({
   const [email, setEmail] = useState(accessUser.email ?? "");
   const [phone, setPhone] = useState(accessUser.phone ?? "");
   const external = accessUser.trainingRole === "EXTERNAL";
+  const delegatedAdmin = accessUser.hubAdmin === true;
+  const canResetPassword = canManageCredentials && accessUser.active && !accessUser.archived &&
+    (accessUser.claimState === "claimed" || (delegatedAdmin && !accessUser.claimState));
   const [accessUntil, setAccessUntil] = useState(() => courseAccessDate(accessUser.accessExpiresAtMs));
   const expiryValue = accessUser.crmStudent && !accessUntil ? null : courseAccessEnd(accessUntil);
   const [temporaryPassword, setTemporaryPassword] = useState("");
@@ -2912,11 +2915,12 @@ function UserEditor({
   }
 
   async function resetPassword() {
-    if (!PERSONAL_PASSWORD_PATTERN.test(temporaryPassword)) {
-      setResetMessage("Введите минимум 6 символов, букву и цифру.");
+    if (!canResetPassword) return;
+    if (!PERSONAL_PASSWORD_PATTERN.test(temporaryPassword) || (delegatedAdmin && temporaryPassword.length < 12)) {
+      setResetMessage(delegatedAdmin ? "Введите минимум 12 символов, букву и цифру." : "Введите минимум 6 символов, букву и цифру.");
       return;
     }
-    if (!window.confirm(`Сбросить пароль сотрудника ${accessUser.displayName}?`)) return;
+    if (!window.confirm(`Сбросить пароль для «${accessUser.displayName}»?`)) return;
     setResetting(true);
     setResetMessage("");
     try {
@@ -2931,6 +2935,7 @@ function UserEditor({
       });
       const result = (await response.json()) as { message?: string };
       if (!response.ok) throw new Error(result.message ?? "Не удалось сбросить пароль.");
+      setTemporaryPassword("");
       setResetMessage("Пароль сброшен. Передайте временный пароль сотруднику лично; при входе он создаст новый.");
     } catch (error) {
       setResetMessage(error instanceof Error ? error.message : "Не удалось сбросить пароль.");
@@ -2971,13 +2976,13 @@ function UserEditor({
           Firebase UID: {accessUser.id}
         </p>
         {canManageCredentials ? <div className="mt-4 flex flex-wrap gap-2">
-          <button type="button" onClick={() => void impersonate()}
+          {!delegatedAdmin ? <button type="button" onClick={() => void impersonate()}
             disabled={impersonating || !accessUser.active || accessUser.archived || !hasCurrentAccess(accessUser) || accessUser.passwordResetRequested || accessUser.claimState !== "claimed"}
             className="inline-flex items-center gap-2 rounded-lg bg-[#ea6a00] px-3 py-2 text-sm font-semibold text-white hover:bg-[#cf5e00] disabled:cursor-not-allowed disabled:opacity-50">
             <LogIn size={16} />{impersonating ? "Входим..." : "Войти под пользователем"}
-          </button>
+          </button> : null}
           <button type="button" onClick={() => passwordInputRef.current?.focus()}
-            disabled={accessUser.claimState !== "claimed"}
+            disabled={!canResetPassword}
             className="inline-flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50">
             <KeyRound size={16} />Сбросить пароль
           </button>
@@ -3037,8 +3042,8 @@ function UserEditor({
       </div>
 
       {canManageCredentials ? <div className="rounded-lg border border-slate-200 p-4">
-        <p className="text-sm font-semibold text-slate-800">Сбросить пароль сотрудника</p>
-        <p className="mt-1 text-sm text-slate-500">Назначьте временный пароль. При следующем входе сотрудник обязательно заменит его личным.</p>
+        <p className="text-sm font-semibold text-slate-800">{delegatedAdmin ? "Сбросить пароль администратора" : "Сбросить пароль сотрудника"}</p>
+        <p className="mt-1 text-sm text-slate-500">{delegatedAdmin ? "Задайте отдельный временный пароль из 12 или более символов. При входе администратор заменит его личным." : "Назначьте временный пароль. При следующем входе сотрудник обязательно заменит его личным."}</p>
         <div className="mt-3 flex flex-col gap-2 sm:flex-row">
           <input
             ref={passwordInputRef}
@@ -3046,6 +3051,7 @@ function UserEditor({
             value={temporaryPassword}
             onChange={(event) => setTemporaryPassword(event.target.value)}
             autoComplete="new-password"
+            maxLength={128}
             placeholder="Временный пароль"
             aria-label="Временный пароль сотрудника"
             className="min-w-0 flex-1 rounded-lg border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-[#ea6a00]"
@@ -3053,7 +3059,7 @@ function UserEditor({
           <button
             type="button"
             onClick={() => void resetPassword()}
-            disabled={resetting || !accessUser.active || accessUser.archived || accessUser.claimState !== "claimed"}
+            disabled={resetting || !canResetPassword}
             className="inline-flex items-center justify-center gap-2 rounded-lg border border-[#ea6a00] px-4 py-2.5 text-sm font-semibold text-[#c95b00] hover:bg-orange-50 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <KeyRound size={16} />
