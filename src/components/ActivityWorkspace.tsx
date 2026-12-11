@@ -4,10 +4,11 @@ import { useEffect, useMemo, useState } from "react";
 import { CircleCheck, Eye, Users } from "lucide-react";
 import { activityDay, activityRange, shiftActivityDay } from "@/lib/activity-dates";
 import { videoRequest } from "@/lib/video-client";
+import { ActivityDetails } from "@/components/ActivityDetails";
+import type { ActivityMetric, ActivityTotals } from "@/lib/activity-report";
 import type { LearningTrack } from "@/types/material";
 
-type Totals = { active: number; views: number; completed: number };
-type Report = { key: string; totals: Totals } | { key: string; failed: true };
+type Report = { key: string; totals: ActivityTotals } | { key: string; failed: true };
 const format = new Intl.NumberFormat("ru-RU");
 const field = "mt-1 block min-w-0 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900";
 const metrics = [
@@ -23,6 +24,7 @@ export function ActivityWorkspace({ tracks }: { tracks: LearningTrack[] }) {
   const [trackId, setTrackId] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [report, setReport] = useState<Report | null>(null);
+  const [metric, setMetric] = useState<ActivityMetric | null>(null);
   const valid = Boolean(activityRange(from, to));
   const key = JSON.stringify([from, to, trackId, attempt]);
   const result = report?.key === key ? report : null;
@@ -34,7 +36,7 @@ export function ActivityWorkspace({ tracks }: { tracks: LearningTrack[] }) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 20_000);
     let current = true;
-    videoRequest<Totals>("/admin/activity", { from, to, trackId }, controller.signal)
+    videoRequest<ActivityTotals>("/admin/activity", { from, to, trackId }, controller.signal)
       .then((totals) => { if (current) setReport({ key, totals }); })
       .catch(() => { if (current) setReport({ key, failed: true }); })
       .finally(() => clearTimeout(timeout));
@@ -68,11 +70,18 @@ export function ActivityWorkspace({ tracks }: { tracks: LearningTrack[] }) {
         {metrics.map(({ key, title, detail, Icon }) => (
           <div key={key} className="min-w-0 space-y-2 rounded-lg border border-slate-200 bg-white p-4">
             <dt className="flex items-start gap-2 text-sm font-semibold text-slate-900"><Icon className="shrink-0 text-orange-600" size={17} aria-hidden="true" />{title}</dt>
-            <dd className="text-2xl font-bold tabular-nums text-slate-950">{totals ? format.format(totals[key]) : "–"}</dd>
+            <dd className="text-2xl font-bold tabular-nums text-slate-950">
+              {totals ? <button type="button" aria-label={`${title}: ${format.format(totals[key])}. Показать список`}
+                aria-expanded={metric === key} aria-controls={metric === key && valid ? "activity-details" : undefined}
+                className="min-h-9 min-w-9 rounded px-1 text-left text-orange-700 underline decoration-1 underline-offset-4 hover:bg-orange-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-orange-600"
+                onClick={() => setMetric((current) => current === key ? null : key)}>{format.format(totals[key])}</button> : "–"}
+            </dd>
             <dd className="text-xs leading-5 text-slate-600">{detail}</dd>
           </div>
         ))}
       </dl>
+      {metric && valid ? <ActivityDetails key={JSON.stringify([from, to, trackId, metric])}
+        filters={{ from, to, trackId }} metric={metric} title={metrics.find(({ key }) => key === metric)!.title} /> : null}
       <p className="text-xs text-slate-600">Просмотры учитываются с момента запуска статистики. Ранее сохранённые завершения включены.</p>
     </section>
   );

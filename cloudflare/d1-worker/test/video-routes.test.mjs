@@ -48,12 +48,13 @@ test("activity totals are administrator-only and anonymous opens cannot be recor
   let reads = 0;
   const totals = { active: 3, views: 5, completed: 2 };
   const db = { prepare: () => { reads++; return { bind: () => ({ first: async () => totals }) }; } };
-  const request = (path, token) => worker.fetch(new Request(origin + path, {
-    method: "POST", body: JSON.stringify({ from: "2025-12-01", to: "2025-12-11" }),
+  const request = (path, token, details) => worker.fetch(new Request(origin + path, {
+    method: "POST", body: JSON.stringify({ from: "2025-12-01", to: "2025-12-11", ...details }),
     headers: token ? { authorization: `Bearer ${token}` } : {}
   }), { ...env, DB: db });
   assert.equal((await request("/admin/activity")).status, 403);
   assert.equal((await request("/admin/activity", "learner")).status, 403);
+  assert.equal((await request("/admin/activity", "learner", { metric: "active", userId: "other" })).status, 403);
   assert.equal((await request("/v1/material-open")).status, 401);
   assert.equal(reads, 0);
   const response = await request("/admin/activity", "admin");
