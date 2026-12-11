@@ -18,6 +18,20 @@ function load(name, imports = {}) {
 
 const expiry = load("access-expiry");
 const audience = load("content-access", { "./training-groups": load("training-groups") });
+const { programDescriptionSections, programExcerpt } = load("program-description");
+
+test("program previews keep the introduction and the expanded description preserves the outline", () => {
+  const description = " Intro to the program.\r\n\r\nThree topics:\r\n1. Start here.\r\n2. Practical work.\r\n\r\nFinal handouts. ";
+  assert.equal(programExcerpt(description, 160), "Intro to the program.");
+  assert.deepEqual(programDescriptionSections(description), [
+    { kind: "paragraph", text: "Intro to the program." },
+    { kind: "paragraph", text: "Three topics:" },
+    { kind: "list", items: ["Start here.", "Practical work."] },
+    { kind: "paragraph", text: "Final handouts." },
+  ]);
+  assert.equal(programExcerpt("A good start with several words.", 15), "A good start…");
+  assert.equal(programExcerpt("", 160), "");
+});
 const { addProgramBlock, moveProgramBlock, programBlockDeadline, programBlockTeaser, setProgramBlockGrant } = load("program-blocks", {
   "./access-expiry": expiry, "./content-access": audience,
 });

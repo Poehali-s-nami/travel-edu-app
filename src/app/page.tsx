@@ -28,6 +28,7 @@ import {
   ExternalLink,
   FolderOpen,
   GraduationCap,
+  Layers,
   LogOut,
   Mail,
   Menu,
@@ -87,7 +88,7 @@ const CALENDAR_URL =
   process.env.NEXT_PUBLIC_CALENDAR_URL ?? "https://learningagenda.netlify.app/";
 const SESSION_DURATION_MS = 12 * 60 * 60 * 1000;
 
-type AppTab = ContentTab | "calendar";
+type AppTab = ContentTab | "programs" | "calendar";
 
 const emptyFilters: FilterState = {
   topics: [],
@@ -99,6 +100,7 @@ const emptyFilters: FilterState = {
 const tabs: Array<{ id: AppTab; label: string; icon: typeof GraduationCap }> =
   [
     { id: "tracks", label: "Обучающий трек", icon: FolderOpen },
+    { id: "programs", label: "Программы", icon: Layers },
     { id: "webinars", label: "Видеотека", icon: GraduationCap },
     { id: "knowledge", label: "База знаний", icon: BookOpen },
     { id: "calendar", label: "Календарь", icon: CalendarDays }
@@ -247,8 +249,8 @@ export default function Home() {
   const programScope = user && canUsePlatform && (isAdmin || user.uid === accessUser?.id)
     ? JSON.stringify([contentMembershipKey, isAdmin]) : null;
   const programCatalog = useProgramCatalog(programScope, isAdmin);
-  const showPrograms = activeTab === "tracks" && Boolean(programScope);
-  const prioritizePrograms = externalLearner && showPrograms && programCatalog.status === "loading";
+  const showPrograms = activeTab === "programs";
+  const prioritizePrograms = externalLearner && showPrograms && Boolean(programScope) && programCatalog.status === "loading";
   const catalogConfirmed = isAdmin || (canUsePlatform && confirmedCatalogScope === contentMembershipKey);
 
   useEffect(() => {
@@ -557,6 +559,10 @@ export default function Home() {
   }, [canUsePlatform, isAdmin, user, contentMembershipKey, prioritizePrograms]);
 
   useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("section") === "programs") setActiveTab("programs");
+  }, []);
+
+  useEffect(() => {
     if (!catalogConfirmed) return;
     const params = new URLSearchParams(window.location.search);
     const materialId = params.get("material");
@@ -600,6 +606,7 @@ export default function Home() {
 
   function handleTabChange(tab: AppTab) {
     setActiveTab(tab);
+    if (tab === "programs" || activeTab === "programs") updateUrl({ section: tab === "programs" ? "programs" : null });
     setFilters(emptyFilters);
     setVideoFormatFilter("Все видео");
     setIsFilterOpen(false);
@@ -793,7 +800,7 @@ export default function Home() {
   );
 
   const filterOptions = useMemo(() => {
-    if (activeTab === "tracks" || activeTab === "calendar") {
+    if (activeTab !== "webinars" && activeTab !== "knowledge") {
       return {
         topics: [],
         speakers: [],
@@ -816,7 +823,7 @@ export default function Home() {
   }, [activeTab, knowledgeFormatOptions, materialsByTab, topicOptions]);
 
   const indexedMaterials = useMemo(() => {
-    if (activeTab === "tracks" || activeTab === "calendar") return [];
+    if (activeTab !== "webinars" && activeTab !== "knowledge") return [];
     const filtered = filterMaterials(materialsByTab[activeTab], filters, activeTab);
     const sorted = activeTab !== "webinars" ? filtered : filtered
       .filter((material) => videoFormatFilter === "Все видео" || videoFormat(material.format) === videoFormatFilter)
@@ -864,8 +871,6 @@ export default function Home() {
       : activeTab === "calendar"
         ? 0
         : visibleMaterials.length;
-  const showGeneralCatalog = isAdmin || !showPrograms || (catalogConfirmed && activeTracks.length > 0) ||
-    (programCatalog.status === "ready" && programCatalog.programs.length === 0);
   const generalCatalogPending = isContentLoading || (!catalogConfirmed && !contentLoadError);
   const totalPages = Math.max(1, Math.ceil(visibleItemsCount / PAGE_SIZE));
   const currentPage = Math.min(page, totalPages);
@@ -951,7 +956,7 @@ export default function Home() {
 
   return (
     <main className="min-h-screen overflow-x-hidden bg-slate-50">
-      {contentLoadError && showGeneralCatalog ? <p role="alert" className="bg-red-50 px-4 py-3 text-center text-sm text-red-700">Не удалось загрузить материалы. Обновите страницу и попробуйте ещё раз.</p> : null}
+      {contentLoadError && !showPrograms && activeTab !== "calendar" ? <p role="alert" className="bg-red-50 px-4 py-3 text-center text-sm text-red-700">Не удалось загрузить материалы. Обновите страницу и попробуйте ещё раз.</p> : null}
       {isImpersonating ? (
         <div className="border-b border-orange-200 bg-orange-50 px-4 py-2 text-center text-sm text-slate-800">
           Вы вошли как {accessUser?.login || "сотрудник"} через администратора. Действия сохраняются от имени сотрудника.
@@ -981,6 +986,7 @@ export default function Home() {
                 <button
                   key={tab.id}
                   type="button"
+                  aria-current={isActive ? "page" : undefined}
                   onClick={() => handleTabChange(tab.id)}
                   className={`inline-flex flex-1 items-center justify-center gap-2 rounded-lg px-3 py-2.5 text-sm font-medium transition lg:flex-none lg:px-4 ${
                     isActive
@@ -1017,7 +1023,7 @@ export default function Home() {
           </div>
         </header>
 
-        {activeTab !== "calendar" ? (
+        {activeTab !== "calendar" && !showPrograms ? (
           <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="relative w-full sm:max-w-md">
             <Search
@@ -1072,6 +1078,8 @@ export default function Home() {
               allow="clipboard-read; clipboard-write"
             />
           </section>
+        ) : activeTab === "programs" ? (
+          <ProgramCatalog key={programScope} {...programCatalog} adminPreview={isAdmin} />
         ) : (
           <div
             className={
@@ -1099,7 +1107,6 @@ export default function Home() {
           />
 
           <section className="min-w-0 space-y-5">
-            {showPrograms ? <ProgramCatalog key={programScope} {...programCatalog} adminPreview={isAdmin} /> : null}
             {activeTab === "webinars" ? (
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div role="group" aria-label="Формат видео" className="flex max-w-full gap-1 overflow-x-auto rounded-lg bg-white p-1 ring-1 ring-slate-200">
@@ -1120,7 +1127,7 @@ export default function Home() {
                 </select>
               </div>
             ) : null}
-            {showGeneralCatalog && !contentLoadError ? <>
+            {!contentLoadError ? <>
             <div className="flex min-h-5 items-center justify-between">
               <p className="text-sm font-medium text-slate-500">
                 {generalCatalogPending ? "Загружаем материалы..." : `Найдено: ${visibleItemsCount}`}
@@ -1158,10 +1165,10 @@ export default function Home() {
             ) : (
               <div className="rounded-xl bg-white p-10 text-center shadow-sm ring-1 ring-slate-200/70">
                 <h2 className="text-lg font-semibold text-slate-950">
-                  {showPrograms && !search.trim() ? "Пока нет доступных программ и треков" : "Материалы не найдены"}
+                  {activeTab === "tracks" && !search.trim() ? "Пока нет доступных треков" : "Материалы не найдены"}
                 </h2>
                 <p className="mt-2 text-sm leading-6 text-slate-500">
-                  {showPrograms && !search.trim() ? "Если вам уже выдали доступ, обратитесь к куратору." : "Попробуйте изменить фильтры или поисковый запрос."}
+                  {activeTab === "tracks" && !search.trim() ? "Попробуйте открыть вкладку «Программы»." : "Попробуйте изменить фильтры или поисковый запрос."}
                 </p>
               </div>
             )}

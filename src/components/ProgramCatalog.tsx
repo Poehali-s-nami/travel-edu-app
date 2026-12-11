@@ -2,13 +2,14 @@
 
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeft, CheckCircle2, ExternalLink, FileText, LoaderCircle, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, BookOpen, CheckCircle2, ChevronDown, ExternalLink, FileText, Layers, LoaderCircle, X } from "lucide-react";
 import { ProgramBlockList } from "@/components/ProgramBlockList";
 import { AdaptiveVideo } from "@/components/AdaptiveVideo";
 import { TrackLessonList } from "@/components/TrackLessonList";
 import { VideoPoster } from "@/components/VideoPoster";
 import { coverImageSrc } from "@/lib/cover-image";
 import { getFilePreviewUrl } from "@/lib/file-preview";
+import { programDescriptionSections, programExcerpt } from "@/lib/program-description";
 import type { ProgramBlockContent, ProgramLessonRow, programBlockTeaser } from "@/lib/program-blocks";
 import type { ProgramSummary } from "@/lib/use-program-catalog";
 import { videoRequest } from "@/lib/video-client";
@@ -19,6 +20,32 @@ type Block = ProgramBlockContent & { id: string };
 type Lesson = { id: string; title: string; description: string; source: "private-video" | "link"; type: "video" | "file"; url: string; adaptiveUrl?: string; coverUrl?: string; expiresAtMs: number | null };
 const button = "inline-flex items-center gap-2 rounded-md border border-slate-200 bg-white px-3 py-2 text-left text-sm font-medium text-slate-800 hover:bg-orange-50";
 const programStateLabels = { draft: "Черновик", published: "Опубликована", archived: "Архив" };
+
+function ProgramDetails({ description, blockCount }: { description: string; blockCount?: number }) {
+  const disclosureId = useId();
+  const [expanded, setExpanded] = useState(false);
+  const intro = programExcerpt(description, 270);
+  const hasDetails = description.trim().replace(/\s+/g, " ") !== intro;
+  return <div className="mt-3 space-y-3">
+    {intro ? <div id={disclosureId} className="max-w-[72ch] space-y-3 break-words text-sm leading-6 text-slate-700 sm:text-base sm:leading-7">
+      {expanded ? programDescriptionSections(description).map((part, i) => part.kind === "paragraph"
+        ? <p key={i} className="whitespace-pre-line">{part.text}</p>
+        : <ol key={i} className="list-decimal space-y-2 pl-5 marker:font-semibold marker:text-orange-700">
+          {part.items.map((item, index) => <li key={index} className="whitespace-pre-line pl-1">{item}</li>)}
+        </ol>) : <p>{intro}</p>}
+    </div> : null}
+    <div className="flex flex-wrap items-center gap-3">
+      {blockCount !== undefined ? <span className="inline-flex min-h-9 items-center gap-2 rounded-md bg-slate-100 px-3 text-sm font-medium text-slate-700">
+        <Layers size={16} aria-hidden /> Блоков: {blockCount}
+      </span> : null}
+      {hasDetails && intro ? <button type="button" aria-expanded={expanded} aria-controls={disclosureId} onClick={() => setExpanded(!expanded)}
+        className="inline-flex min-h-9 items-center gap-1.5 rounded-md px-2 text-sm font-semibold text-orange-800 hover:bg-orange-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-orange-600">
+        {expanded ? "Свернуть описание" : "Подробнее о программе"}
+        <ChevronDown size={16} aria-hidden className={expanded ? "rotate-180" : undefined} />
+      </button> : null}
+    </div>
+  </div>;
+}
 
 function BlockDialog({ title, description, footer, children, onBack, onClose }: {
   title: string; description?: string; footer?: ReactNode; children: ReactNode; onBack?: () => void; onClose: () => void;
@@ -175,7 +202,10 @@ export function ProgramCatalog({ programs: items, status, retry, adminPreview = 
       <button type="button" className={button} onClick={retry}>Повторить</button>
     </div>}
   </section>;
-  if (!items.length) return null;
+  if (!items.length) return <section className="space-y-3" aria-label="Учебные программы">
+    <h1 className="text-xl font-bold text-slate-950">Учебные программы</h1>
+    <p className="border-b border-slate-200 py-4 text-sm text-slate-600">Пока нет доступных программ.</p>
+  </section>;
   const videoHost = lesson?.type === "video" && lesson.source === "link" ? new URL(lesson.url).hostname : "";
   const embed = lesson && ["youtu.be", "youtube.com", "www.youtube.com", "m.youtube.com", "player.vimeo.com"].includes(videoHost)
     ? getYouTubeEmbedUrl(lesson.url) : null;
@@ -186,15 +216,17 @@ export function ProgramCatalog({ programs: items, status, retry, adminPreview = 
   const lessonCompleted = Boolean(lesson && completed.has(lesson.id));
   const lessonPending = Boolean(lesson && pending.has(lesson.id));
   const lessonFailed = Boolean(lesson && !lessonCompleted && completion[progressKey(lesson.id)] === "failed");
-  return <section className="space-y-4 border-b border-slate-200 pb-5" aria-label="Учебные программы">
+  return <section className="space-y-5" aria-label="Учебные программы">
     {openedProgram ? <>
       <button type="button" className={button} onClick={() => {
         closeBlock();
         setOpenedProgram(null);
         setOverview(null);
       }}><ArrowLeft size={16} aria-hidden />Все программы</button>
-      <h2 className="break-words text-lg font-semibold">{overview?.program.title ?? openedProgram.title}</h2>
-      <p className="whitespace-pre-wrap break-words text-sm text-slate-600">{overview?.program.description ?? openedProgram.description}</p>
+      <header className="border-l-4 border-orange-600 pl-4 sm:pl-5">
+        <h1 className="max-w-[42ch] break-words text-xl font-bold leading-tight text-slate-950 sm:text-2xl">{overview?.program.title ?? openedProgram.title}</h1>
+        <ProgramDetails key={openedProgram.id} description={overview?.program.description ?? openedProgram.description} blockCount={overview?.blocks.length} />
+      </header>
       {overview ? <ProgramBlockList blocks={overview.blocks} onOpen={openBlock} /> : null}
       {!overview && error ? <button type="button" className={button} onClick={() => openProgram(openedProgram)}>Повторить</button> : null}
       {openedBlock ? <BlockDialog title={selectedLesson?.title ?? block?.title ?? openedBlock.title}
@@ -242,21 +274,26 @@ export function ProgramCatalog({ programs: items, status, retry, adminPreview = 
           <p className="text-sm text-slate-600">В блоке пока нет материалов.</p>}
       </BlockDialog> : null}
     </> : <>
-      <h2 className="text-lg font-semibold">Учебные программы</h2>
+      <h1 className="text-xl font-bold text-slate-950 sm:text-2xl">Учебные программы</h1>
       <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {items.map((program, index) => <li className="min-w-0" key={program.id}>
-          <button type="button" className="w-full overflow-hidden rounded-lg border border-slate-200 bg-white text-left hover:border-orange-400"
+          <button type="button" className="group flex h-full w-full flex-col overflow-hidden rounded-lg border border-slate-200 bg-white text-left transition-colors hover:border-orange-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-600"
             onClick={() => openProgram(program)}>
             {program.coverUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img src={program.coverUrl} alt="" loading={index === 0 ? "eager" : "lazy"}
                 fetchPriority={index === 0 ? "high" : undefined} className="aspect-video w-full object-cover" />
-            ) : null}
-            <span className="block break-words px-4 pt-4 font-semibold">{program.title}</span>
-            {adminPreview && program.state ? <span className="mx-4 mt-2 inline-block rounded-md bg-slate-100 px-2 py-1 text-xs font-medium text-slate-700">
-              {programStateLabels[program.state]}
-            </span> : null}
-            <span className="block break-words px-4 pb-4 pt-1 text-sm text-slate-600">{program.description}</span>
+            ) : <span className="flex aspect-video w-full items-center justify-center bg-slate-100 text-slate-500"><BookOpen size={34} aria-hidden /></span>}
+            <span className="flex w-full flex-1 flex-col items-start gap-2 p-4">
+              {adminPreview && program.state ? <span className="rounded-md bg-slate-100 px-2 py-1 text-xs font-medium text-slate-700">
+                {programStateLabels[program.state]}
+              </span> : null}
+              <span className="break-words font-semibold leading-snug text-slate-950">{program.title}</span>
+              <span className="line-clamp-3 break-words text-sm leading-5 text-slate-600">{programExcerpt(program.description, 160)}</span>
+              <span className="mt-auto inline-flex items-center gap-2 pt-2 text-sm font-semibold text-orange-800">
+                Открыть программу <ArrowRight size={16} aria-hidden />
+              </span>
+            </span>
           </button>
         </li>)}
       </ul>
