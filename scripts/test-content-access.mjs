@@ -200,6 +200,7 @@ test("content API returns only permitted documents and hides tracks with unavail
       "./scheduled-sync": {},
       "./programs": {},
       "./crm-import-jobs": {},
+      "./activity": {},
       "./adaptive-video": { adaptiveVideoUrl: async () => null },
       "../../../src/lib/crm-import-engine": {},
       "../../../src/lib/access-expiry": expiry,

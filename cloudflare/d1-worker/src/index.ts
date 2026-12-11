@@ -13,6 +13,7 @@ import { isDelegatedAdmin, isPasswordSession } from "../../../src/lib/admin-acce
 import { createCrmImporter } from "../../../src/lib/crm-import-engine";
 import { crmImportJobs, expireCrmJobs, processCrmImportMessage, type CrmImportJobEnv, type CrmImportMessage } from "./crm-import-jobs";
 import { adaptiveVideoUrl, serveAdaptiveVideo, type AdaptiveVideoEnv } from "./adaptive-video";
+import { readActivity, recordMaterialOpen } from "./activity";
 
 interface Env extends VideoStorageEnv, AdaptiveVideoEnv, CrmImportJobEnv {
   DB: D1Database;
@@ -502,7 +503,7 @@ async function syncConfirmedProgress(request: Request, env: Env, headers: Header
   return json({ synced: true, materialId }, 200, headers);
 }
 
-async function completeProgress(request: Request, env: Env, headers: HeadersInit) {
+async function completeProgress(request: Request, env: Env, headers: HeadersInit, openOnly = false) {
   const authUser = await verifyFirebaseUser(request, env);
   if (!authUser?.localId || authUser.disabled) {
     return json({ message: "Требуется вход." }, 401, headers);
@@ -542,6 +543,13 @@ async function completeProgress(request: Request, env: Env, headers: HeadersInit
   };
   if (!isAdmin && (material.archived === true || !canAccessContent(material.audience, user, activeGroupIds))) {
     return json({ message: "Материал недоступен." }, 403, headers);
+  }
+
+  if (openOnly) {
+    if (!isAdmin && isPasswordSession(bearerToken(request))) {
+      await recordMaterialOpen(env.DB, authUser.localId, materialId);
+    }
+    return json({ ok: true }, 200, headers);
   }
 
   const progressId = `${authUser.localId}_${materialId}`;
@@ -942,8 +950,9 @@ async function programs(request: Request, env: Env, headers: HeadersInit, ctx?: 
   }
   const token = await firestoreToken(env);
   const profile = await readFirestoreDocument(env, token, "accessUsers", user.localId);
+  const profileData = profile ? decodeFields(profile.fields) : null;
   const uid = user.localId;
-  const result = await programResponse(input, profile ? decodeFields(profile.fields) : null, {
+  const result = await programResponse(input, profileData, {
     listPrograms: () => readPrograms(env, token),
     readMany: (collection, ids) => programBatch(env, token, ids.map((id) => `${collection}/${id}`),
       collection === "materials" && (input.action === "overview" || input.action === "open")
@@ -959,6 +968,13 @@ async function programs(request: Request, env: Env, headers: HeadersInit, ctx?: 
     sign: (key, expiresIn) => signVideo(env, key, "GET", expiresIn),
     signAdaptive: (key, expiresIn) => adaptiveVideoUrl(env, key, expiresIn, request.url),
   });
+  if (result.status === 200 && input.action === "lesson" && validProgramId(input.materialId) &&
+      user.email?.toLowerCase() !== env.ADMIN_EMAIL.toLowerCase() && !isDelegatedAdmin(profileData) &&
+      isPasswordSession(bearerToken(request))) {
+    const write = recordMaterialOpen(env.DB, uid, input.materialId).catch(() => console.warn("Program activity write failed"));
+    if (ctx) ctx.waitUntil(write);
+    else await write;
+  }
   return json(result.body, result.status, headers);
 }
 
@@ -1076,6 +1092,15 @@ export default {
       }
       if (request.method === "POST" && url.pathname === "/v1/complete-progress") {
         return await completeProgress(request, env, headers);
+      }
+      if (request.method === "POST" && url.pathname === "/v1/material-open") {
+        return await completeProgress(request, env, { ...headers, "cache-control": "private, no-store" }, true);
+      }
+      if (request.method === "POST" && url.pathname === "/admin/activity") {
+        const privateHeaders = { ...headers, "cache-control": "private, no-store" };
+        if (!await verifyAdmin(request, env)) return json({ message: "Требуется доступ администратора." }, 403, privateHeaders);
+        const result = await readActivity(env.DB, await request.json().catch(() => null));
+        return json(result.body, result.status, privateHeaders);
       }
       if (request.method === "POST" && url.pathname === "/admin/migrate-page") {
         return await migratePage(request, env, headers);

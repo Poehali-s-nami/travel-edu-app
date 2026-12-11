@@ -59,6 +59,7 @@ import { ADMIN_EMAIL, auth, db } from "@/lib/firebase";
 import { isDelegatedAdmin } from "@/lib/admin-access";
 import { loadAccessibleContent } from "@/lib/content-client";
 import { syncConfirmedView } from "@/lib/d1-view-sync";
+import { videoRequest } from "@/lib/video-client";
 import { completeMaterialProgress } from "@/lib/progress-client";
 import {
   demoMaterials,
@@ -738,6 +739,11 @@ export default function Home() {
   }
 
   const openCatalogMaterial = currentCatalogItem(selectedMaterial, materials, catalogConfirmed, isAdmin);
+  const openedMaterialId = openCatalogMaterial?.id;
+  useEffect(() => {
+    if (!user || isAdmin || !openedMaterialId || openedMaterialId.startsWith("demo-")) return;
+    void videoRequest("/v1/material-open", { materialId: openedMaterialId }, AbortSignal.timeout(12_000)).catch(() => {});
+  }, [user, isAdmin, openedMaterialId]);
   const openCatalogTrack = currentCatalogItem(selectedTrack, tracks, catalogConfirmed, isAdmin);
   const openCatalogTest = selectedTestUrl &&
     (openCatalogMaterial?.testUrl?.trim() === selectedTestUrl || openCatalogTrack?.testUrl?.trim() === selectedTestUrl);

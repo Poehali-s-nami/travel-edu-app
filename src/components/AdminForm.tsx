@@ -33,6 +33,7 @@ import {
 } from "firebase/firestore";
 import {
   Archive,
+  BarChart3,
   BookOpen,
   Copy,
   FileSpreadsheet,
@@ -72,6 +73,7 @@ import { TrackMaterialPicker } from "@/components/TrackMaterialPicker";
 import { AdminListSearch, matchesAdminSearch } from "@/components/AdminListSearch";
 import { TrainingGroupsWorkspace } from "@/components/TrainingGroupsWorkspace";
 import { ProgramsWorkspace } from "@/components/ProgramsWorkspace";
+import { ActivityWorkspace } from "@/components/ActivityWorkspace";
 import { CrmImportJobStatus, useCrmImportJob } from "@/components/CrmImportJobStatus";
 import { AUDIENCE_ROLES } from "@/lib/content-access";
 import { syncD1Documents } from "@/lib/d1-admin-sync";
@@ -552,7 +554,7 @@ function AdminWorkspace({
   const [loginPassword, setLoginPassword] = useState("");
   const [message, setMessage] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [section, setSection] = useState<"add" | "archive" | "users" | "groups" | "programs">("add");
+  const [section, setSection] = useState<"add" | "archive" | "users" | "groups" | "programs" | "activity">("add");
   const backgroundImport = useCrmImportJob(CRM_BACKGROUND_IMPORT && isAdmin ? user?.uid ?? null : null, isOpen && section === "users");
   const [addMode, setAddMode] = useState<AddMode>("menu");
   const [archiveMode, setArchiveMode] = useState<ArchiveMode>("webinars");
@@ -1634,6 +1636,12 @@ function AdminWorkspace({
                   label="Программы"
                   onClick={() => navigate(() => setSection("programs"))}
                 />
+                <PillButton
+                  active={section === "activity"}
+                  icon={<BarChart3 size={16} />}
+                  label="Статистика"
+                  onClick={() => navigate(() => setSection("activity"))}
+                />
               </div>
 
               {section === "add" ? (
@@ -1720,6 +1728,8 @@ function AdminWorkspace({
                 />
               ) : section === "programs" ? (
                 db ? <ProgramsWorkspace db={db} tracks={tracks} groups={trainingGroups} users={accessUsers} materials={materials} /> : null
+              ) : section === "activity" ? (
+                <ActivityWorkspace tracks={tracks} />
               ) : section === "groups" ? (
                 <TrainingGroupsWorkspace
                   groups={trainingGroups}

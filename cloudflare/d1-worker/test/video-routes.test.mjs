@@ -39,6 +39,30 @@ const encode = (value) => Array.isArray(value)
   : { mapValue: { fields: fields(value) } };
 const fields = (value) => Object.fromEntries(Object.entries(value).map(([key, val]) => [key, encode(val)]));
 
+test("activity totals are administrator-only and anonymous opens cannot be recorded", async (t) => {
+  t.mock.method(globalThis, "fetch", async (input, init) => {
+    assert.equal(new URL(input).hostname, "identitytoolkit.googleapis.com");
+    const { idToken } = JSON.parse(init.body);
+    return Response.json({ users: [{ localId: idToken, email: idToken === "admin" ? adminEmail : "learner@staging.invalid" }] });
+  });
+  let reads = 0;
+  const totals = { active: 3, views: 5, completed: 2 };
+  const db = { prepare: () => { reads++; return { bind: () => ({ first: async () => totals }) }; } };
+  const request = (path, token) => worker.fetch(new Request(origin + path, {
+    method: "POST", body: JSON.stringify({ from: "2025-12-01", to: "2025-12-11" }),
+    headers: token ? { authorization: `Bearer ${token}` } : {}
+  }), { ...env, DB: db });
+  assert.equal((await request("/admin/activity")).status, 403);
+  assert.equal((await request("/admin/activity", "learner")).status, 403);
+  assert.equal((await request("/v1/material-open")).status, 401);
+  assert.equal(reads, 0);
+  const response = await request("/admin/activity", "admin");
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("cache-control"), /no-store/);
+  assert.deepEqual(await response.json(), totals);
+  assert.equal(reads, 1);
+});
+
 test("cover upload verifies admin, image format and size; the image route cannot serve video objects", async (t) => {
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aKtcAAAAASUVORK5CYII=", "base64");
   const stored = new Map();
