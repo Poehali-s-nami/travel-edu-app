@@ -1,6 +1,7 @@
 "use client";
 
-import { ExternalLink, LockKeyhole, Share2, X } from "lucide-react";
+import { ExternalLink, LockKeyhole, X } from "lucide-react";
+import { ShareLinkButton } from "@/components/ShareLinkButton";
 import { TrackLessonList } from "@/components/TrackLessonList";
 import type { LearningTrack, Material } from "@/types/material";
 
@@ -13,15 +14,6 @@ type TrackModalProps = {
   onOpenTest?: (url: string) => void;
   preview?: boolean;
 };
-
-async function shareLink(url: string, title: string) {
-  if (navigator.share) {
-    await navigator.share({ title, url });
-    return;
-  }
-
-  await navigator.clipboard?.writeText(url);
-}
 
 export function TrackModal({
   track,
@@ -45,11 +37,6 @@ export function TrackModal({
   ).length;
   const isTrackCompleted =
     orderedMaterials.length > 0 && completedCount === orderedMaterials.length;
-
-  const shareUrl =
-    typeof window === "undefined"
-      ? ""
-      : `${window.location.origin}${window.location.pathname}?track=${track.id}`;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-0 sm:p-4">
@@ -105,14 +92,7 @@ export function TrackModal({
                 Перейти к тестированию
               </button>
             ) : null}
-            {!preview ? <button
-              type="button"
-              onClick={() => void shareLink(shareUrl, track.title)}
-              className="inline-flex min-h-12 items-center justify-center gap-2 rounded-lg border border-slate-200 px-4 py-2.5 text-sm font-medium text-slate-700 transition hover:border-[#ea6a00]/30 hover:bg-orange-50 hover:text-[#ea6a00] sm:min-h-0"
-            >
-              <Share2 size={16} />
-              Поделиться
-            </button> : null}
+            {!preview ? <ShareLinkButton key={track.id} target={{ track: track.id }} title={track.title} /> : null}
           </div>
         </div>
       </div>

@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { CheckCircle2, ExternalLink, Share2, X } from "lucide-react";
+import { CheckCircle2, ExternalLink, X } from "lucide-react";
+import { ShareLinkButton } from "@/components/ShareLinkButton";
 import { getYouTubeEmbedUrl, withEmbedAutoplay } from "@/lib/youtube";
 import { coverImageSrc } from "@/lib/cover-image";
 import { getFilePreviewUrl, getGoogleDrivePreviewUrl } from "@/lib/file-preview";
@@ -20,15 +21,6 @@ type ContentModalProps = {
 
 function getVideoPreviewUrl(url: string) {
   return getGoogleDrivePreviewUrl(url) ?? getYouTubeEmbedUrl(url);
-}
-
-async function shareLink(url: string, title: string) {
-  if (navigator.share) {
-    await navigator.share({ title, url });
-    return;
-  }
-
-  await navigator.clipboard?.writeText(url);
 }
 
 export function ContentModal({
@@ -69,11 +61,6 @@ export function ContentModal({
     material.type === "video"
       ? getVideoPreviewUrl(material.url)
       : getFilePreviewUrl(material.url, material.format);
-
-  const shareUrl =
-    typeof window === "undefined"
-      ? ""
-      : `${window.location.origin}${window.location.pathname}?material=${material.id}`;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-0 sm:p-4">
@@ -154,14 +141,7 @@ export function ContentModal({
                   Перейти к тестированию
                 </button>
               ) : null}
-              <button
-                type="button"
-                onClick={() => void shareLink(shareUrl, material.title)}
-                className="inline-flex min-h-12 items-center justify-center gap-2 rounded-lg border border-slate-200 px-4 py-2.5 text-sm font-medium text-slate-700 transition hover:border-[#ea6a00]/30 hover:bg-orange-50 hover:text-[#ea6a00] sm:min-h-0"
-              >
-                <Share2 size={16} />
-                Поделиться
-              </button>
+              <ShareLinkButton key={material.id} target={{ material: material.id }} title={material.title} />
               {!privateVideo && <a
                 href={material.url}
                 target="_blank"

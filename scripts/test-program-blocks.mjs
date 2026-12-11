@@ -19,6 +19,20 @@ function load(name, imports = {}) {
 const expiry = load("access-expiry");
 const audience = load("content-access", { "./training-groups": load("training-groups") });
 const { programDescriptionSections, programExcerpt } = load("program-description");
+const { contentLink, readProgramLink } = load("content-link");
+
+test("shared URLs retain IDs and context without including the source or session parameters", () => {
+  const origin = "https://hub.example.invalid/?other=temporary";
+  const target = { programId: "program-1", trackId: "block+1", lessonId: "lesson-9" };
+  const link = new URL(contentLink(origin, target));
+  assert.equal(link.searchParams.get("section"), "programs");
+  assert.deepEqual(readProgramLink(link.searchParams), target);
+  assert.equal(link.searchParams.has("other"), false);
+  assert.equal(contentLink(origin, { track: "track+1" }), "https://hub.example.invalid/?track=track%2B1");
+  assert.equal(contentLink(origin, { material: "lesson-9" }), "https://hub.example.invalid/?material=lesson-9");
+  assert.equal(readProgramLink(new URLSearchParams("program=p&lesson=x")), null);
+  assert.equal(readProgramLink(new URLSearchParams("program=p%2Fx")), null);
+});
 
 test("program previews keep the introduction and the expanded description preserves the outline", () => {
   const description = " Intro to the program.\r\n\r\nThree topics:\r\n1. Start here.\r\n2. Practical work.\r\n\r\nFinal handouts. ";

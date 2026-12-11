@@ -1,14 +1,16 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ArrowLeft, ArrowRight, BookOpen, CheckCircle2, ChevronDown, ExternalLink, FileText, Layers, LoaderCircle, X } from "lucide-react";
 import { ProgramBlockList } from "@/components/ProgramBlockList";
+import { ShareLinkButton } from "@/components/ShareLinkButton";
 import { AdaptiveVideo } from "@/components/AdaptiveVideo";
 import { TrackLessonList } from "@/components/TrackLessonList";
 import { VideoPoster } from "@/components/VideoPoster";
 import { coverImageSrc } from "@/lib/cover-image";
 import { getFilePreviewUrl } from "@/lib/file-preview";
+import type { ProgramLink } from "@/lib/content-link";
 import { programDescriptionSections, programExcerpt } from "@/lib/program-description";
 import type { ProgramBlockContent, ProgramLessonRow, programBlockTeaser } from "@/lib/program-blocks";
 import type { ProgramSummary } from "@/lib/use-program-catalog";
@@ -20,6 +22,7 @@ type Block = ProgramBlockContent & { id: string };
 type Lesson = { id: string; title: string; description: string; source: "private-video" | "link"; type: "video" | "file"; url: string; adaptiveUrl?: string; coverUrl?: string; expiresAtMs: number | null };
 const button = "inline-flex items-center gap-2 rounded-md border border-slate-200 bg-white px-3 py-2 text-left text-sm font-medium text-slate-800 hover:bg-orange-50";
 const programStateLabels = { draft: "Черновик", published: "Опубликована", archived: "Архив" };
+const unavailableLink = "По этой ссылке материал недоступен. Проверьте, что вошли в нужный аккаунт.";
 
 function ProgramDetails({ description, blockCount }: { description: string; blockCount?: number }) {
   const disclosureId = useId();
@@ -86,8 +89,9 @@ function BlockDialog({ title, description, footer, children, onBack, onClose }: 
   </dialog>, document.body);
 }
 
-export function ProgramCatalog({ programs: items, status, retry, adminPreview = false }: {
+export function ProgramCatalog({ programs: items, status, retry, adminPreview = false, target, onLocation, onClearTarget }: {
   programs: ProgramSummary[]; status: "loading" | "ready" | "error"; retry: () => void; adminPreview?: boolean;
+  target?: ProgramLink | null; onLocation?: (target: ProgramLink) => void; onClearTarget?: () => void;
 }) {
   const [overview, setOverview] = useState<Overview | null>(null);
   const [openedProgram, setOpenedProgram] = useState<ProgramSummary | null>(null);
@@ -99,9 +103,10 @@ export function ProgramCatalog({ programs: items, status, retry, adminPreview = 
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const request = useRef<AbortController | null>(null);
+  const followedTarget = useRef<ProgramLink | null>(null);
   const writes = useRef(new Set<string>());
 
-  useEffect(() => () => request.current?.abort(), []);
+  useEffect(() => () => { request.current?.abort(); followedTarget.current = null; }, []);
 
   useEffect(() => {
     if (!lesson?.expiresAtMs) return;
@@ -121,21 +126,57 @@ export function ProgramCatalog({ programs: items, status, retry, adminPreview = 
     return () => window.clearTimeout(timer);
   }, [lesson]);
 
-  async function load<T>(payload: object, apply: (result: T) => void) {
+  const read = useCallback(<T,>(payload: object, signal: AbortSignal) => videoRequest<T>("/v1/programs", { ...payload, adminPreview },
+    AbortSignal.any([signal, AbortSignal.timeout(15_000)])), [adminPreview]);
+
+  const run = useCallback(async (task: (signal: AbortSignal) => Promise<void>) => {
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
     setError("");
     setLoading(true);
     try {
-      const result = await videoRequest<T>("/v1/programs", { ...payload, adminPreview }, AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]));
-      if (!controller.signal.aborted) apply(result);
+      await task(controller.signal);
     } catch (error) {
       if (!controller.signal.aborted) setError(error instanceof Error ? error.message : "Не удалось открыть программу.");
     } finally {
       if (!controller.signal.aborted) setLoading(false);
     }
+  }, []);
+
+  function load<T>(payload: object, apply: (result: T) => void) {
+    return run(async (signal) => {
+      const result = await read<T>(payload, signal);
+      if (!signal.aborted) apply(result);
+    });
   }
+
+  useEffect(() => {
+    if (!target || status !== "ready" || followedTarget.current === target) return;
+    followedTarget.current = target;
+    const { programId, trackId, lessonId } = target;
+    const summary = items.find((item) => item.id === programId);
+    if (!summary) { setError(unavailableLink); return; }
+    setOpenedProgram(summary);
+    void run(async (signal) => {
+      const result = await read<Overview>({ action: "overview", programId }, signal);
+      if (signal.aborted) return;
+      setOverview(result);
+      if (!trackId) return;
+      const teaser = result.blocks.find((item) => item.trackId === trackId && item.available);
+      if (!teaser) throw new Error(unavailableLink);
+      setOpenedBlock(teaser);
+      const content = await read<ProgramBlockContent>({ action: "open", programId, trackId }, signal);
+      if (signal.aborted) return;
+      setBlock({ ...content, id: trackId });
+      if (!lessonId) return;
+      const row = content.lessons.find((item) => item.id === lessonId);
+      if (!row) throw new Error(unavailableLink);
+      setSelectedLesson(row);
+      const data = await read<Omit<Lesson, "id">>({ action: "lesson", programId, trackId, materialId: lessonId }, signal);
+      if (!signal.aborted) setLesson({ ...data, id: lessonId });
+    });
+  }, [items, target, status, read, run]);
 
   function clearLesson() {
     request.current?.abort();
@@ -147,6 +188,7 @@ export function ProgramCatalog({ programs: items, status, retry, adminPreview = 
 
   function openProgram(program: ProgramSummary) {
     setOpenedProgram(program);
+    onLocation?.({ programId: program.id });
     void load<Overview>({ action: "overview", programId: program.id }, setOverview);
   }
 
@@ -154,6 +196,7 @@ export function ProgramCatalog({ programs: items, status, retry, adminPreview = 
     const teaser = overview?.blocks.find((item) => item.trackId === trackId && item.available);
     if (!overview || !teaser) return;
     setOpenedBlock(teaser);
+    onLocation?.({ programId: overview.program.id, trackId });
     void load<ProgramBlockContent>({ action: "open", programId: overview.program.id, trackId }, (data) =>
       setBlock({ ...data, id: trackId }));
   }
@@ -168,6 +211,7 @@ export function ProgramCatalog({ programs: items, status, retry, adminPreview = 
     if (!overview || !block) return;
     setSelectedLesson(row);
     setLesson(null);
+    onLocation?.({ programId: overview.program.id, trackId: block.id, lessonId: row.id });
     void load<Omit<Lesson, "id">>({ action: "lesson", programId: overview.program.id, trackId: block.id, materialId: row.id },
       (data) => setLesson({ ...data, id: row.id }));
   }
@@ -204,7 +248,9 @@ export function ProgramCatalog({ programs: items, status, retry, adminPreview = 
   </section>;
   if (!items.length) return <section className="space-y-3" aria-label="Учебные программы">
     <h1 className="text-xl font-bold text-slate-950">Учебные программы</h1>
-    <p className="border-b border-slate-200 py-4 text-sm text-slate-600">Пока нет доступных программ.</p>
+    <p role={target ? "alert" : undefined} className="border-b border-slate-200 py-4 text-sm text-slate-600">
+      {target ? unavailableLink : "Пока нет доступных программ."}
+    </p>
   </section>;
   const videoHost = lesson?.type === "video" && lesson.source === "link" ? new URL(lesson.url).hostname : "";
   const embed = lesson && ["youtu.be", "youtube.com", "www.youtube.com", "m.youtube.com", "player.vimeo.com"].includes(videoHost)
@@ -218,11 +264,15 @@ export function ProgramCatalog({ programs: items, status, retry, adminPreview = 
   const lessonFailed = Boolean(lesson && !lessonCompleted && completion[progressKey(lesson.id)] === "failed");
   return <section className="space-y-5" aria-label="Учебные программы">
     {openedProgram ? <>
-      <button type="button" className={button} onClick={() => {
-        closeBlock();
-        setOpenedProgram(null);
-        setOverview(null);
-      }}><ArrowLeft size={16} aria-hidden />Все программы</button>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <button type="button" className={button} onClick={() => {
+          closeBlock();
+          setOpenedProgram(null);
+          setOverview(null);
+          onClearTarget?.();
+        }}><ArrowLeft size={16} aria-hidden />Все программы</button>
+        {overview ? <ShareLinkButton key={openedProgram.id} target={{ programId: openedProgram.id }} title={openedProgram.title} /> : null}
+      </div>
       <header className="border-l-4 border-orange-600 pl-4 sm:pl-5">
         <h1 className="max-w-[42ch] break-words text-xl font-bold leading-tight text-slate-950 sm:text-2xl">{overview?.program.title ?? openedProgram.title}</h1>
         <ProgramDetails key={openedProgram.id} description={overview?.program.description ?? openedProgram.description} blockCount={overview?.blocks.length} />
@@ -231,8 +281,12 @@ export function ProgramCatalog({ programs: items, status, retry, adminPreview = 
       {!overview && error ? <button type="button" className={button} onClick={() => openProgram(openedProgram)}>Повторить</button> : null}
       {openedBlock ? <BlockDialog title={selectedLesson?.title ?? block?.title ?? openedBlock.title}
         description={lesson?.description ?? selectedLesson?.description ?? block?.description ?? openedBlock.description}
-        onClose={closeBlock} onBack={selectedLesson ? clearLesson : undefined}
-        footer={adminPreview ? <span className="text-sm text-slate-600">Предпросмотр администратора</span> : selectedLesson ? lesson && <>
+        onClose={() => { closeBlock(); onLocation?.({ programId: openedProgram.id }); }} onBack={selectedLesson ? () => {
+          clearLesson();
+          onLocation?.({ programId: openedProgram.id, trackId: openedBlock.trackId });
+        } : undefined}
+        footer={<div className="flex flex-wrap items-center justify-between gap-2">
+        {adminPreview ? <span className="text-sm text-slate-600">Предпросмотр администратора</span> : selectedLesson ? lesson && <>
           <button type="button"
             className={`inline-flex min-h-10 items-center gap-2 rounded-md px-3 py-2 text-sm font-semibold ${
               lessonCompleted ? "bg-emerald-50 text-emerald-800" : "border border-slate-200 text-slate-800 hover:bg-orange-50"
@@ -245,6 +299,9 @@ export function ProgramCatalog({ programs: items, status, retry, adminPreview = 
           <span>Завершено материалов: {completed.size} из {block.lessons.length}</span>
           <progress aria-label="Прогресс блока" value={completed.size} max={block.lessons.length || 1}
             className="h-2 w-full max-w-48 accent-orange-600" />
+        </div>}
+        {block && (lesson || !selectedLesson) ? <ShareLinkButton key={lesson?.id ?? block.id}
+          target={{ programId: openedProgram.id, trackId: block.id, lessonId: lesson?.id }} title={lesson?.title ?? block.title} /> : null}
         </div>}>
         {lesson ? <>
         {lesson.type === "video" ? <div className="aspect-video overflow-hidden rounded-lg bg-black">
@@ -269,9 +326,12 @@ export function ProgramCatalog({ programs: items, status, retry, adminPreview = 
           {loading ? <p role="status" className="flex items-center gap-2 text-sm text-slate-600"><LoaderCircle size={16} className="animate-spin" aria-hidden /> Загружаем уроки…</p> : null}
           {error ? <><p role="alert" className="text-sm text-red-700">{error}</p>
             <button type="button" className={button} onClick={() => openBlock(openedBlock.trackId)}>Повторить</button></> : null}
-        </> : block.lessons.length || block.infoBlocks?.length ?
-          <TrackLessonList materials={block.lessons} infoBlocks={block.infoBlocks} completed={completed} pending={pending} onOpen={openLesson} /> :
-          <p className="text-sm text-slate-600">В блоке пока нет материалов.</p>}
+        </> : <>
+          {error ? <p role="alert" className="text-sm text-red-700">{error}</p> : null}
+          {block.lessons.length || block.infoBlocks?.length ?
+            <TrackLessonList materials={block.lessons} infoBlocks={block.infoBlocks} completed={completed} pending={pending} onOpen={openLesson} /> :
+            <p className="text-sm text-slate-600">В блоке пока нет материалов.</p>}
+        </>}
       </BlockDialog> : null}
     </> : <>
       <h1 className="text-xl font-bold text-slate-950 sm:text-2xl">Учебные программы</h1>

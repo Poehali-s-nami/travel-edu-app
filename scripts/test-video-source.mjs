@@ -134,6 +134,9 @@ test("private video accepts the same cover as its native poster after Play", () 
 
 test("legacy lessons keep their embedded player alongside private video lessons", () => {
   const { ContentModal } = load("../src/components/ContentModal.tsx", {
+    "@/components/ShareLinkButton": load("../src/components/ShareLinkButton.tsx", {
+      "@/lib/content-link": load("../src/lib/content-link.ts")
+    }),
     "@/lib/video-reference": reference,
     "@/lib/youtube": youtube,
     "@/lib/cover-image": coverImage,

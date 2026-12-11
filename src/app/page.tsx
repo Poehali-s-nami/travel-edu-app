@@ -55,6 +55,7 @@ import { UserLogin } from "@/components/UserLogin";
 import { PasswordChangeGate } from "@/components/PasswordChangeGate";
 import { useCourseAccessExpired } from "@/lib/use-course-access";
 import { useProgramCatalog } from "@/lib/use-program-catalog";
+import { readProgramLink, type ProgramLink } from "@/lib/content-link";
 import { currentCatalogItem } from "@/lib/current-catalog-item";
 import { ADMIN_EMAIL, auth, db } from "@/lib/firebase";
 import { isDelegatedAdmin } from "@/lib/admin-access";
@@ -138,6 +139,7 @@ export default function Home() {
   const [tracks, setTracks] = useState<LearningTrack[]>(demoTracks);
   const [confirmedCatalogScope, setConfirmedCatalogScope] = useState<string | null>(null);
   const [selectedTab, setActiveTab] = useState<AppTab>("tracks");
+  const [programLinkTarget, setProgramLinkTarget] = useState<ProgramLink | null>(null);
   const [filters, setFilters] = useState<FilterState>(emptyFilters);
   const [selectedMaterial, setSelectedMaterial] = useState<Material | null>(
     null
@@ -559,12 +561,16 @@ export default function Home() {
   }, [canUsePlatform, isAdmin, user, contentMembershipKey, prioritizePrograms]);
 
   useEffect(() => {
-    if (new URLSearchParams(window.location.search).get("section") === "programs") setActiveTab("programs");
+    const params = new URLSearchParams(window.location.search);
+    const target = readProgramLink(params);
+    if (target) setProgramLinkTarget(target);
+    if (target || params.get("section") === "programs") setActiveTab("programs");
   }, []);
 
   useEffect(() => {
     if (!catalogConfirmed) return;
     const params = new URLSearchParams(window.location.search);
+    if (readProgramLink(params)) return;
     const materialId = params.get("material");
     const trackId = params.get("track");
 
@@ -606,7 +612,10 @@ export default function Home() {
 
   function handleTabChange(tab: AppTab) {
     setActiveTab(tab);
-    if (tab === "programs" || activeTab === "programs") updateUrl({ section: tab === "programs" ? "programs" : null });
+    if (tab === "programs" || activeTab === "programs") {
+      if (tab !== "programs") setProgramLinkTarget(null);
+      updateUrl(tab === "programs" ? { section: "programs" } : { section: null, program: null, block: null, lesson: null });
+    }
     setFilters(emptyFilters);
     setVideoFormatFilter("Все видео");
     setIsFilterOpen(false);
@@ -1079,7 +1088,9 @@ export default function Home() {
             />
           </section>
         ) : activeTab === "programs" ? (
-          <ProgramCatalog key={programScope} {...programCatalog} adminPreview={isAdmin} />
+          <ProgramCatalog key={programScope} {...programCatalog} adminPreview={isAdmin} target={programLinkTarget}
+            onLocation={(location) => updateUrl({ program: location.programId, block: location.trackId ?? null, lesson: location.lessonId ?? null })}
+            onClearTarget={() => { setProgramLinkTarget(null); updateUrl({ program: null, block: null, lesson: null }); }} />
         ) : (
           <div
             className={
