@@ -18,6 +18,7 @@ type Overview = { program: ProgramSummary; blocks: ReturnType<typeof programBloc
 type Block = ProgramBlockContent & { id: string };
 type Lesson = { id: string; title: string; description: string; source: "private-video" | "link"; type: "video" | "file"; url: string; adaptiveUrl?: string; coverUrl?: string; expiresAtMs: number | null };
 const button = "inline-flex items-center gap-2 rounded-md border border-slate-200 bg-white px-3 py-2 text-left text-sm font-medium text-slate-800 hover:bg-orange-50";
+const programStateLabels = { draft: "Черновик", published: "Опубликована", archived: "Архив" };
 
 function BlockDialog({ title, description, footer, children, onBack, onClose }: {
   title: string; description?: string; footer?: ReactNode; children: ReactNode; onBack?: () => void; onClose: () => void;
@@ -58,8 +59,8 @@ function BlockDialog({ title, description, footer, children, onBack, onClose }: 
   </dialog>, document.body);
 }
 
-export function ProgramCatalog({ programs: items, status, retry }: {
-  programs: ProgramSummary[]; status: "loading" | "ready" | "error"; retry: () => void;
+export function ProgramCatalog({ programs: items, status, retry, adminPreview = false }: {
+  programs: ProgramSummary[]; status: "loading" | "ready" | "error"; retry: () => void; adminPreview?: boolean;
 }) {
   const [overview, setOverview] = useState<Overview | null>(null);
   const [openedProgram, setOpenedProgram] = useState<ProgramSummary | null>(null);
@@ -100,7 +101,7 @@ export function ProgramCatalog({ programs: items, status, retry }: {
     setError("");
     setLoading(true);
     try {
-      const result = await videoRequest<T>("/v1/programs", payload, AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]));
+      const result = await videoRequest<T>("/v1/programs", { ...payload, adminPreview }, AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]));
       if (!controller.signal.aborted) apply(result);
     } catch (error) {
       if (!controller.signal.aborted) setError(error instanceof Error ? error.message : "Не удалось открыть программу.");
@@ -147,7 +148,7 @@ export function ProgramCatalog({ programs: items, status, retry }: {
   function progressKey(id: string) { return JSON.stringify([overview?.program.id, block?.id, id]); }
 
   async function completeLesson() {
-    if (!lesson || !overview || !block) return;
+    if (adminPreview || !lesson || !overview || !block) return;
     const key = progressKey(lesson.id);
     if (writes.current.has(key)) return;
     writes.current.add(key);
@@ -199,7 +200,7 @@ export function ProgramCatalog({ programs: items, status, retry }: {
       {openedBlock ? <BlockDialog title={selectedLesson?.title ?? block?.title ?? openedBlock.title}
         description={lesson?.description ?? selectedLesson?.description ?? block?.description ?? openedBlock.description}
         onClose={closeBlock} onBack={selectedLesson ? clearLesson : undefined}
-        footer={selectedLesson ? lesson && <>
+        footer={adminPreview ? <span className="text-sm text-slate-600">Предпросмотр администратора</span> : selectedLesson ? lesson && <>
           <button type="button"
             className={`inline-flex min-h-10 items-center gap-2 rounded-md px-3 py-2 text-sm font-semibold ${
               lessonCompleted ? "bg-emerald-50 text-emerald-800" : "border border-slate-200 text-slate-800 hover:bg-orange-50"
@@ -252,6 +253,9 @@ export function ProgramCatalog({ programs: items, status, retry }: {
                 fetchPriority={index === 0 ? "high" : undefined} className="aspect-video w-full object-cover" />
             ) : null}
             <span className="block break-words px-4 pt-4 font-semibold">{program.title}</span>
+            {adminPreview && program.state ? <span className="mx-4 mt-2 inline-block rounded-md bg-slate-100 px-2 py-1 text-xs font-medium text-slate-700">
+              {programStateLabels[program.state]}
+            </span> : null}
             <span className="block break-words px-4 pb-4 pt-1 text-sm text-slate-600">{program.description}</span>
           </button>
         </li>)}

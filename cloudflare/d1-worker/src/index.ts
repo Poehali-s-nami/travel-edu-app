@@ -948,9 +948,15 @@ async function programs(request: Request, env: Env, headers: HeadersInit, ctx?: 
   if (!input || typeof input !== "object" || Array.isArray(input)) {
     return json({ message: "Некорректный запрос." }, 400, headers);
   }
+  const adminPreview = input.adminPreview === true;
+  const owner = user.email?.toLowerCase() === env.ADMIN_EMAIL.toLowerCase();
+  const passwordSession = isPasswordSession(bearerToken(request));
+  if (adminPreview && !owner && !passwordSession) return json({ message: "Нет доступа к предпросмотру." }, 403, headers);
   const token = await firestoreToken(env);
-  const profile = await readFirestoreDocument(env, token, "accessUsers", user.localId);
+  const profile = adminPreview && owner ? null : await readFirestoreDocument(env, token, "accessUsers", user.localId);
   const profileData = profile ? decodeFields(profile.fields) : null;
+  const delegated = isDelegatedAdmin(profileData);
+  if (adminPreview && !owner && !delegated) return json({ message: "Нет доступа к предпросмотру." }, 403, headers);
   const uid = user.localId;
   const result = await programResponse(input, profileData, {
     listPrograms: () => readPrograms(env, token),
@@ -967,10 +973,9 @@ async function programs(request: Request, env: Env, headers: HeadersInit, ctx?: 
     complete: (materialId, title) => completeProgramLesson(env, token, uid, materialId, title, ctx),
     sign: (key, expiresIn) => signVideo(env, key, "GET", expiresIn),
     signAdaptive: (key, expiresIn) => adaptiveVideoUrl(env, key, expiresIn, request.url),
-  });
-  if (result.status === 200 && input.action === "lesson" && validProgramId(input.materialId) &&
-      user.email?.toLowerCase() !== env.ADMIN_EMAIL.toLowerCase() && !isDelegatedAdmin(profileData) &&
-      isPasswordSession(bearerToken(request))) {
+  }, Date.now, adminPreview);
+  if (!adminPreview && result.status === 200 && input.action === "lesson" && validProgramId(input.materialId) &&
+      !owner && !delegated && passwordSession) {
     const write = recordMaterialOpen(env.DB, uid, input.materialId).catch(() => console.warn("Program activity write failed"));
     if (ctx) ctx.waitUntil(write);
     else await write;

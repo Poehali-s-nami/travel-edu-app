@@ -27,26 +27,28 @@ function httpsUrl(value: unknown) {
 const denied = { status: 403, body: { message: "Чтобы открыть блок, обратитесь к куратору." } };
 const ok = (body: unknown) => ({ status: 200, body });
 
-export async function programResponse(input: Row, profile: Row | null, storage: Storage, now = Date.now) {
-  if (!profile || profile.active !== true || profile.archived === true ||
+export async function programResponse(input: Row, profile: Row | null, storage: Storage, now = Date.now, adminPreview = false) {
+  if (!adminPreview && (!profile || profile.active !== true || profile.archived === true ||
       !hasCurrentAccess(profile, now()) || profile.passwordResetRequested === true ||
-      (profile.claimState ?? "claimed") !== "claimed") return denied;
-  const role = plain(profile.trainingRole);
-  if (!["HEAD", "MANAGER", "EMPLOYEE", "PARTNER", "EXTERNAL"].includes(role)) return denied;
+      (profile.claimState ?? "claimed") !== "claimed")) return denied;
+  if (adminPreview && input.action === "complete") return { status: 403, body: { message: "В предпросмотре прогресс не записывается." } };
+  const role = plain(profile?.trainingRole);
+  if (!adminPreview && !["HEAD", "MANAGER", "EMPLOYEE", "PARTNER", "EXTERNAL"].includes(role)) return denied;
   const learner = {
     trainingRole: role,
-    groupIds: ids(profile.groupIds),
-    officeIds: role === "EXTERNAL" ? [] : ids(profile.officeIds),
-    accessExpiresAtMs: typeof profile.accessExpiresAtMs === "number" ? profile.accessExpiresAtMs : undefined,
-    crmStudent: profile.crmStudent === true,
+    groupIds: ids(profile?.groupIds),
+    officeIds: role === "EXTERNAL" ? [] : ids(profile?.officeIds),
+    accessExpiresAtMs: typeof profile?.accessExpiresAtMs === "number" ? profile.accessExpiresAtMs : undefined,
+    crmStudent: profile?.crmStudent === true,
   };
   const memberships = [...new Set([...learner.groupIds, ...learner.officeIds.map(officeGroupId)])];
-  const groups = async () => new Set([...(await storage.readMany("trainingGroups", memberships))]
+  const groups = async () => adminPreview ? new Set<string>() : new Set([...(await storage.readMany("trainingGroups", memberships))]
     .filter(([, group]) => group.archived !== true).map(([id]) => id));
-  const canSee = (program: Row, activeGroups: ReadonlySet<string>) => program.published === true && program.archived !== true &&
-    Boolean(program.audience) && canAccessContent(program.audience, learner, activeGroups);
+  const canSee = (program: Row, activeGroups: ReadonlySet<string>) => adminPreview || (program.published === true && program.archived !== true &&
+    Boolean(program.audience) && canAccessContent(program.audience, learner, activeGroups));
   const summary = (id: string, program: Row) => ({
     id, title: plain(program.title), description: plain(program.description), coverUrl: httpsUrl(program.coverUrl),
+    ...(adminPreview ? { state: program.archived === true ? "archived" : program.published === true ? "published" : "draft" } : {}),
   });
   if (input.action === "list") {
     const [programs, activeGroups] = await Promise.all([storage.listPrograms(), groups()]);
@@ -57,30 +59,33 @@ export async function programResponse(input: Row, profile: Row | null, storage: 
   if (!validProgramId(programId) || !["overview", "open", "lesson", "complete"].includes(plain(input.action))) return denied;
   const [records, activeGroups] = await Promise.all([storage.readMany("programs", [programId]), groups()]);
   const program = records.get(programId);
-  if (!program || !canSee(program, activeGroups) || !Array.isArray(program.blocks) || program.blocks.length > 12) return denied;
-  const blocks = program.blocks.filter((block): block is ProgramBlock =>
-    block && validProgramId(block.trackId) && Boolean(block.audience));
+  if (!program || !canSee(program, activeGroups)) return denied;
+  const storedBlocks = Array.isArray(program.blocks) ? program.blocks : adminPreview ? [] : null;
+  if (!storedBlocks || storedBlocks.length > 12) return denied;
+  const blocks = storedBlocks.filter((block): block is ProgramBlock =>
+    block && validProgramId(block.trackId) && (adminPreview || Boolean(block.audience)));
   if (new Set(blocks.map((block) => block.trackId)).size !== blocks.length) return denied;
   const block = blocks.find(({ trackId }) => trackId === input.trackId);
   const overview = input.action === "overview";
-  if (!overview && (!block || !canAccessContent(block.audience, learner, activeGroups))) return denied;
+  if (!overview && (!block || (!adminPreview && !canAccessContent(block.audience, learner, activeGroups)))) return denied;
   const [tracks, grants] = await Promise.all([
     storage.readMany("tracks", overview ? blocks.map(({ trackId }) => trackId) : [block!.trackId]),
-    role === "EXTERNAL" ? storage.readGrants(programId) : Promise.resolve(null),
+    !adminPreview && role === "EXTERNAL" ? storage.readGrants(programId) : Promise.resolve(null),
   ]);
   const access = { ...learner, programBlockGrants: Array.isArray(grants) ? grants as ProgramBlockGrant[] : [] };
-  const deadline = (block: ProgramBlock) => programBlockDeadline({
+  const deadline = (block: ProgramBlock) => adminPreview ? Number.POSITIVE_INFINITY : programBlockDeadline({
     id: programId, audience: program.audience as ProgramBlock["audience"],
   }, block, access, activeGroups, now());
   const visibleLesson = (block: ProgramBlock, id: string, material: Row | undefined): material is Row =>
-    isProgramLessonAvailable(block, id, material, learner, activeGroups);
+    adminPreview ? Boolean(material && (material.type === "file" || material.type === "video"))
+      : isProgramLessonAvailable(block, id, material, learner, activeGroups);
 
   if (overview) {
     const materials = await storage.readMany("materials",
       [...new Set([...tracks.values()].flatMap((track) => ids(track.materialIds)))]);
     const teasers = blocks.flatMap((block) => {
       const track = tracks.get(block.trackId);
-      if (!track || track.archived === true) return [];
+      if (!track || (!adminPreview && track.archived === true)) return [];
       return [{
         trackId: block.trackId, title: plain(track.title), description: plain(track.description),
         coverUrl: httpsUrl(track.coverUrl), available: deadline(block) !== null,
@@ -95,10 +100,11 @@ export async function programResponse(input: Row, profile: Row | null, storage: 
 
   if (!block || deadline(block) === null) return denied;
   const track = tracks.get(block.trackId);
-  if (!track || track.archived === true) return denied;
+  if (!track || (!adminPreview && track.archived === true)) return denied;
   const lessonIds = ids(track.materialIds);
   if (input.action === "open") {
-    const [materials, completed] = await Promise.all([storage.readMany("materials", lessonIds), storage.readCompleted(lessonIds)]);
+    const [materials, completed] = await Promise.all([storage.readMany("materials", lessonIds),
+      adminPreview ? Promise.resolve(new Set<string>()) : storage.readCompleted(lessonIds)]);
     const lessons: ProgramBlockContent["lessons"] = lessonIds.flatMap((id) => {
       const material = materials.get(id);
       return visibleLesson(block, id, material) ? [{ id, title: plain(material.title), description: plain(material.description),

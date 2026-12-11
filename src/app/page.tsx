@@ -244,8 +244,9 @@ export default function Home() {
   const canUsePlatform = hasAccess &&
     (isAdmin || accessUser?.passwordResetRequested !== true);
   const contentMembershipKey = JSON.stringify([user?.uid, accessUser?.trainingRole, accessUser?.groupIds, accessUser?.officeIds]);
-  const programScope = user && user.uid === accessUser?.id && canUsePlatform && !isAdmin ? contentMembershipKey : null;
-  const programCatalog = useProgramCatalog(programScope);
+  const programScope = user && canUsePlatform && (isAdmin || user.uid === accessUser?.id)
+    ? JSON.stringify([contentMembershipKey, isAdmin]) : null;
+  const programCatalog = useProgramCatalog(programScope, isAdmin);
   const showPrograms = activeTab === "tracks" && Boolean(programScope);
   const prioritizePrograms = externalLearner && showPrograms && programCatalog.status === "loading";
   const catalogConfirmed = isAdmin || (canUsePlatform && confirmedCatalogScope === contentMembershipKey);
@@ -863,7 +864,7 @@ export default function Home() {
       : activeTab === "calendar"
         ? 0
         : visibleMaterials.length;
-  const showGeneralCatalog = !showPrograms || (catalogConfirmed && activeTracks.length > 0) ||
+  const showGeneralCatalog = isAdmin || !showPrograms || (catalogConfirmed && activeTracks.length > 0) ||
     (programCatalog.status === "ready" && programCatalog.programs.length === 0);
   const generalCatalogPending = isContentLoading || (!catalogConfirmed && !contentLoadError);
   const totalPages = Math.max(1, Math.ceil(visibleItemsCount / PAGE_SIZE));
@@ -1098,7 +1099,7 @@ export default function Home() {
           />
 
           <section className="min-w-0 space-y-5">
-            {showPrograms ? <ProgramCatalog key={contentMembershipKey} {...programCatalog} /> : null}
+            {showPrograms ? <ProgramCatalog key={programScope} {...programCatalog} adminPreview={isAdmin} /> : null}
             {activeTab === "webinars" ? (
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div role="group" aria-label="Формат видео" className="flex max-w-full gap-1 overflow-x-auto rounded-lg bg-white p-1 ring-1 ring-slate-200">

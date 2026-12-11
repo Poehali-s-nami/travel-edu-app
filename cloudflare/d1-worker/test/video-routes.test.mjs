@@ -233,11 +233,21 @@ test("program route uses live group and per-block expiry and only returns teaser
   const key = "lessons/12345678-abcd-4321-8888-123456789abc.mp4";
   const profile = { trainingRole: "EXTERNAL", active: true, claimState: "claimed",
     groupIds: ["students"], crmStudent: true };
+  const adminProfile = { hubAdmin: true, active: true, claimState: "claimed", passwordResetRequested: false,
+    passwordChangedAt: "2026-01-01T08:00:00Z", trainingRole: "ADMIN" };
+  const session = (uid, provider, psnImpersonation = false) =>
+    `fixture.${Buffer.from(JSON.stringify({ uid, firebase: { sign_in_provider: provider }, psnImpersonation })).toString("base64url")}.fixture`;
+  const passwordAdmin = session("delegated", "password");
   const records = new Map(Object.entries({
     "programs/course": { title: "Course", published: true, audience, blocks: [
       { trackId: "base", audience }, { trackId: "marketing", audience }, { trackId: "directions", audience },
     ] },
     "programs/draft": { title: "Draft", published: false, audience },
+    "programs/archive": { title: "Archive", archived: true, audience, blocks: [
+      { trackId: "old-track", audience, restrictedMaterialIds: ["old-lesson"] },
+    ] },
+    "tracks/old-track": { title: "Old track", archived: true, materialIds: ["old-lesson"] },
+    "materials/old-lesson": { title: "Old lesson", archived: true, type: "file", url: "https://private.invalid/old" },
     "tracks/base": { title: "Base", materialIds: ["base-lesson"], testUrl: "https://private.invalid/test" },
     "tracks/marketing": { title: "Marketing", description: "Block overview", materialIds: ["marketing-lesson", "archived"], infoBlocks: [
       { id: "handbook", title: "Notice", text: "Read before starting", enabled: true, afterMaterialId: "" },
@@ -253,6 +263,7 @@ test("program route uses live group and per-block expiry and only returns teaser
     "accessUsers/learner": profile,
     "accessUsers/outsider": { ...profile, groupIds: [] },
     "accessUsers/reset": { ...profile, passwordResetRequested: true },
+    "accessUsers/delegated": adminProfile,
     "programAccess/learner/programs/course": { grants: [
       { programId: "course", trackId: "base", expiresAtMs: now },
       { programId: "course", trackId: "marketing", expiresAtMs: now + 60_000 },
@@ -265,7 +276,8 @@ test("program route uses live group and per-block expiry and only returns teaser
     const url = new URL(input);
     if (url.hostname === "identitytoolkit.googleapis.com") {
       const { idToken } = JSON.parse(init.body);
-      return Response.json({ users: [{ localId: idToken }] });
+      const localId = idToken.startsWith("fixture.") ? JSON.parse(Buffer.from(idToken.split(".")[1], "base64url")).uid : idToken;
+      return Response.json({ users: [{ localId, ...(localId === "owner" ? { email: adminEmail } : {}) }] });
     }
     if (url.hostname === "oauth2.googleapis.com") return Response.json({ access_token: "fixture" });
     assert.equal(url.hostname, "firestore.googleapis.com");
@@ -280,7 +292,7 @@ test("program route uses live group and per-block expiry and only returns teaser
       }).reverse());
     }
     const path = decodeURIComponent(url.pathname.slice(("/v1/" + root + "/").length));
-    if (path === "programs") return Response.json({ documents: [doc("programs/course"), doc("programs/draft")] });
+    if (path === "programs") return Response.json({ documents: [doc("programs/course"), doc("programs/draft"), doc("programs/archive")] });
     return records.has(path) ? Response.json(doc(path)) : new Response(null, { status: 404 });
   });
 
@@ -295,6 +307,25 @@ test("program route uses live group and per-block expiry and only returns teaser
   assert.deepEqual((await (await call("list", {}, "outsider")).json()).programs, []);
   assert.equal((await call("overview", {}, "outsider")).status, 403);
   assert.equal((await call("overview", { programId: "draft" })).status, 403);
+  const preview = { adminPreview: true };
+  assert.equal((await call("list", preview, session("learner", "password"))).status, 403);
+  assert.equal((await call("list", preview, session("delegated", "custom"))).status, 403);
+  assert.equal((await call("list", preview, session("delegated", "password", true))).status, 403);
+  for (const admin of ["owner", passwordAdmin]) {
+    const result = await call("list", preview, admin);
+    assert.equal(result.status, 200);
+    assert.deepEqual((await result.json()).programs.map(({ id, state }) => [id, state]),
+      [["course", "published"], ["draft", "draft"], ["archive", "archived"]]);
+    assert.equal((await call("overview", { ...preview, programId: "draft" }, admin)).status, 200);
+    const archive = { ...preview, programId: "archive", trackId: "old-track" };
+    const block = await call("open", archive, admin);
+    assert.equal(block.status, 200);
+    assert.deepEqual((await block.json()).lessons.map(({ id }) => id), ["old-lesson"]);
+    const lesson = await call("lesson", { ...archive, materialId: "old-lesson" }, admin);
+    assert.equal(lesson.status, 200);
+    assert.equal((await lesson.json()).url, "https://private.invalid/old");
+    assert.equal((await call("complete", { ...archive, materialId: "old-lesson" }, admin)).status, 403);
+  }
   const overview = await call("overview");
   assert.equal(overview.headers.get("cache-control"), "private, no-store");
   const body = await overview.text();
