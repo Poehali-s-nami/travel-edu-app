@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
 import {
   getIdTokenResult,
   getRedirectResult,
@@ -79,6 +79,9 @@ import type {
 import type { AccessUser } from "@/types/access-user";
 
 const PAGE_SIZE = 12;
+const StableAdminForm = memo(AdminForm);
+const StableMaterialCard = memo(MaterialCard);
+const StableTrackCard = memo(TrackCard);
 const MIN_DEMO_ITEMS_PER_SECTION = 6;
 const CALENDAR_URL =
   process.env.NEXT_PUBLIC_CALENDAR_URL ?? "https://learningagenda.netlify.app/";
@@ -152,6 +155,7 @@ export default function Home() {
   const [isAccessLoading, setIsAccessLoading] = useState(true);
   const [accessLoadError, setAccessLoadError] = useState(false);
   const [search, setSearch] = useState("");
+  const normalizedSearch = useDeferredValue(search.trim().toLowerCase());
   const [page, setPage] = useState(1);
   const [videoFormatFilter, setVideoFormatFilter] = useState("Все видео");
   const [videoSort, setVideoSort] = useState("newest");
@@ -574,7 +578,7 @@ export default function Home() {
     }
   }, [materials, tracks, catalogConfirmed]);
 
-  function updateUrl(params: Record<string, string | null>) {
+  const updateUrl = useCallback((params: Record<string, string | null>) => {
     const nextParams = new URLSearchParams(window.location.search);
 
     Object.entries(params).forEach(([key, value]) => {
@@ -591,7 +595,7 @@ export default function Home() {
       "",
       `${window.location.pathname}${queryString ? `?${queryString}` : ""}`
     );
-  }
+  }, []);
 
   function handleTabChange(tab: AppTab) {
     setActiveTab(tab);
@@ -601,7 +605,7 @@ export default function Home() {
     setPage(1);
   }
 
-  async function registerUniqueWebinarView(material: Material) {
+  const registerUniqueWebinarView = useCallback(async (material: Material) => {
     if (material.tab !== "webinars") {
       return;
     }
@@ -693,13 +697,13 @@ export default function Home() {
         console.warn("D1 webinar view synchronization is pending:", error);
       }
     }
-  }
+  }, [user]);
 
-  function openMaterial(material: Material) {
-    void registerUniqueWebinarView(material);
+  const openMaterial = useCallback((material: Material) => {
     setSelectedMaterial(material);
     updateUrl({ material: material.id });
-  }
+    void registerUniqueWebinarView(material);
+  }, [registerUniqueWebinarView, updateUrl]);
 
   function closeMaterial() {
     setSelectedMaterial(null);
@@ -728,10 +732,12 @@ export default function Home() {
     }
   }
 
-  function openTrack(track: LearningTrack) {
+  const openTrack = useCallback((track: LearningTrack) => {
     setSelectedTrack(track);
     updateUrl({ track: track.id, material: null });
-  }
+  }, [updateUrl]);
+
+  const closeAdmin = useCallback(() => setIsAdminOpen(false), []);
 
   function closeTrack() {
     setSelectedTrack(null);
@@ -808,33 +814,10 @@ export default function Home() {
     };
   }, [activeTab, knowledgeFormatOptions, materialsByTab, topicOptions]);
 
-  const visibleMaterials = useMemo(() => {
-    if (activeTab === "tracks" || activeTab === "calendar") {
-      return [];
-    }
-
-    const tabMaterials = materialsByTab[activeTab];
-    const filteredMaterials = filterMaterials(tabMaterials, filters, activeTab);
-    const normalizedSearch = search.trim().toLowerCase();
-
-    const searched = filteredMaterials.filter((material) => {
-      if (!normalizedSearch) return true;
-      const searchable = [
-        material.title,
-        material.description,
-        material.author.name,
-        material.author.company,
-        material.format,
-        ...material.category,
-        ...(material.tags ?? [])
-      ]
-        .join(" ")
-        .toLowerCase();
-
-      return searchable.includes(normalizedSearch);
-    });
-    if (activeTab !== "webinars") return searched;
-    return searched
+  const indexedMaterials = useMemo(() => {
+    if (activeTab === "tracks" || activeTab === "calendar") return [];
+    const filtered = filterMaterials(materialsByTab[activeTab], filters, activeTab);
+    const sorted = activeTab !== "webinars" ? filtered : filtered
       .filter((material) => videoFormatFilter === "Все видео" || videoFormat(material.format) === videoFormatFilter)
       .sort((a, b) => {
         if (videoSort === "oldest") return a.createdAt.getTime() - b.createdAt.getTime();
@@ -842,14 +825,25 @@ export default function Home() {
         if (videoSort === "duration") return b.duration - a.duration;
         return b.createdAt.getTime() - a.createdAt.getTime();
       });
-  }, [activeTab, filters, materialsByTab, search, videoFormatFilter, videoSort]);
+    return sorted.map((material) => ({ material, searchable: [
+        material.title,
+        material.description,
+        material.author.name,
+        material.author.company,
+        material.format,
+        ...material.category,
+        ...(material.tags ?? [])
+      ].join(" ").toLowerCase() }));
+  }, [activeTab, filters, materialsByTab, videoFormatFilter, videoSort]);
+
+  const visibleMaterials = useMemo(() => indexedMaterials
+    .filter(({ searchable }) => searchable.includes(normalizedSearch)).map(({ material }) => material),
+  [indexedMaterials, normalizedSearch]);
 
   const visibleTracks = useMemo(() => {
     if (activeTab !== "tracks") {
       return [];
     }
-
-    const normalizedSearch = search.trim().toLowerCase();
 
     if (!normalizedSearch) {
       return activeTracks;
@@ -861,7 +855,7 @@ export default function Home() {
         .toLowerCase()
         .includes(normalizedSearch)
     );
-  }, [activeTab, activeTracks, search]);
+  }, [activeTab, activeTracks, normalizedSearch]);
 
   const visibleItemsCount =
     activeTab === "tracks"
@@ -1141,7 +1135,7 @@ export default function Home() {
               <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
                 {activeTab === "tracks"
                   ? paginatedTracks.map((track) => (
-                      <TrackCard
+                      <StableTrackCard
                         key={track.id}
                         track={track}
                         count={
@@ -1152,7 +1146,7 @@ export default function Home() {
                       />
                     ))
                   : paginatedMaterials.map((material) => (
-                      <MaterialCard
+                      <StableMaterialCard
                         key={material.id}
                         material={material}
                         isCompleted={completedMaterialIds.has(material.id)}
@@ -1198,11 +1192,11 @@ export default function Home() {
         )}
       </div>
 
-      <AdminForm
+      <StableAdminForm
         user={user}
         isAdmin={isAdmin}
         isOpen={isAdmin && isAdminOpen}
-        onClose={() => setIsAdminOpen(false)}
+        onClose={closeAdmin}
         topicOptions={topicOptions}
         formatOptions={knowledgeFormatOptions}
         videoCategories={videoCategories}

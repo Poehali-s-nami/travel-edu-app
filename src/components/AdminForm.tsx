@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import {
   createUserWithEmailAndPassword,
@@ -35,6 +35,8 @@ import {
   Archive,
   BarChart3,
   BookOpen,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   FileSpreadsheet,
   FolderOpen,
@@ -572,12 +574,14 @@ function AdminWorkspace({
   const [importArchiveMissing, setImportArchiveMissing] = useState(false);
   const [importTemporaryPassword, setImportTemporaryPassword] = useState("");
   const [lastImport, setLastImport] = useState<ImportHistoryItem | null>(null);
+  const needsAccessUsers = section === "users" || section === "groups" || section === "programs";
 
   useEffect(() => {
     if (!isOpen || !isAdmin || !db) {
       setAccessUsers([]);
       return;
     }
+    if (!needsAccessUsers) return;
 
     return onSnapshot(
       collection(db, "accessUsers"),
@@ -634,7 +638,7 @@ function AdminWorkspace({
         );
       }
     );
-  }, [isAdmin, isOpen]);
+  }, [isAdmin, isOpen, needsAccessUsers]);
 
   useEffect(() => {
     if (!isOpen || !isAdmin || !db) {
@@ -2650,8 +2654,13 @@ function UsersWorkspace({
   const [status, setStatus] = useState<"active" | "expired" | "archived" | "all">("active");
   const [roleFilter, setRoleFilter] = useState<"all" | "missing" | TrainingRole>("all");
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const normalizedSearch = search.trim().toLowerCase();
-  const filteredUsers = users.filter((accessUser) => {
+  const normalizedSearch = useDeferredValue(search.trim().toLowerCase());
+  const [page, setPage] = useState(1);
+  const indexedUsers = useMemo(() => users.map((accessUser) => ({ accessUser, searchable: [
+    accessUser.displayName, accessUser.login, accessUser.normalizedLogin, accessUser.crmId,
+    accessUser.email, accessUser.phone, accessUser.id
+  ].join(" ").toLowerCase() })), [users]);
+  const filteredUsers = useMemo(() => indexedUsers.filter(({ accessUser, searchable }) => {
     const expired = !hasCurrentAccess(accessUser);
     if (status === "expired" && (!expired || accessUser.archived)) return false;
     if (status === "active" && (!accessUser.active || accessUser.archived || expired)) {
@@ -2665,23 +2674,12 @@ function UsersWorkspace({
     if (roleFilter === "missing" && accessUser.trainingRole) return false;
     if (roleFilter !== "all" && roleFilter !== "missing" && accessUser.trainingRole !== roleFilter) return false;
 
-    if (!normalizedSearch) {
-      return true;
-    }
-
-    return [
-      accessUser.displayName,
-      accessUser.login,
-      accessUser.normalizedLogin,
-      accessUser.crmId,
-      accessUser.email,
-      accessUser.phone,
-      accessUser.id
-    ]
-      .join(" ")
-      .toLowerCase()
-      .includes(normalizedSearch);
-  });
+    return searchable.includes(normalizedSearch);
+  }).map(({ accessUser }) => accessUser), [indexedUsers, normalizedSearch, status, roleFilter]);
+  const pageSize = 40;
+  const pageCount = Math.max(1, Math.ceil(filteredUsers.length / pageSize));
+  const currentPage = Math.min(page, pageCount);
+  const pageUsers = filteredUsers.slice((currentPage - 1) * pageSize, currentPage * pageSize);
   const selectedUser = users.find((accessUser) => accessUser.id === selectedId);
 
   return (
@@ -2732,14 +2730,14 @@ function UsersWorkspace({
               />
               <input
                 value={search}
-                onChange={(event) => setSearch(event.target.value)}
+                onChange={(event) => { setSearch(event.target.value); setPage(1); }}
                 placeholder="Имя, логин, телефон или ID"
                 className="w-full rounded-lg border border-slate-200 py-2.5 pl-10 pr-3 text-sm outline-none transition focus:border-[#ea6a00] focus:ring-2 focus:ring-orange-100"
               />
             </div>
             <select
               value={roleFilter}
-              onChange={(event) => setRoleFilter(event.target.value as typeof roleFilter)}
+              onChange={(event) => { setRoleFilter(event.target.value as typeof roleFilter); setPage(1); }}
               aria-label="Фильтр по учебной роли"
               className="rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-700"
             >
@@ -2761,7 +2759,7 @@ function UsersWorkspace({
             <button
               key={value}
               type="button"
-              onClick={() => setStatus(value)}
+              onClick={() => { setStatus(value); setPage(1); }}
               className={`rounded-lg px-3 py-2 text-xs font-medium transition ${
                 status === value
                   ? "bg-[#ea6a00] text-white"
@@ -2776,9 +2774,18 @@ function UsersWorkspace({
 
       <div className="grid gap-5 lg:grid-cols-[23rem_1fr]">
         <aside className="max-h-[65vh] overflow-y-auto rounded-xl bg-white p-3 shadow-sm ring-1 ring-slate-200">
+          {pageCount > 1 ? <div className="sticky -top-3 z-10 mb-2 flex items-center justify-between gap-2 bg-white py-2 text-xs text-slate-600">
+            <button type="button" aria-label="Предыдущая страница пользователей" title="Предыдущая страница" disabled={currentPage === 1}
+              onClick={(event) => { event.currentTarget.closest("aside")?.scrollTo({ top: 0 }); setPage(currentPage - 1); }}
+              className="rounded-md border border-slate-200 p-2 disabled:opacity-40"><ChevronLeft size={16} /></button>
+            <span>{currentPage} из {pageCount} · {filteredUsers.length} чел.</span>
+            <button type="button" aria-label="Следующая страница пользователей" title="Следующая страница пользователей" disabled={currentPage === pageCount}
+              onClick={(event) => { event.currentTarget.closest("aside")?.scrollTo({ top: 0 }); setPage(currentPage + 1); }}
+              className="rounded-md border border-slate-200 p-2 disabled:opacity-40"><ChevronRight size={16} /></button>
+          </div> : null}
           {filteredUsers.length ? (
             <div className="space-y-2">
-              {filteredUsers.map((accessUser) => (
+              {pageUsers.map((accessUser) => (
                 <button
                   key={accessUser.id}
                   type="button"

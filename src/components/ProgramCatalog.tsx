@@ -62,7 +62,9 @@ export function ProgramCatalog({ programs: items, status, retry }: {
   programs: ProgramSummary[]; status: "loading" | "ready" | "error"; retry: () => void;
 }) {
   const [overview, setOverview] = useState<Overview | null>(null);
+  const [openedProgram, setOpenedProgram] = useState<ProgramSummary | null>(null);
   const [block, setBlock] = useState<Block | null>(null);
+  const [openedBlock, setOpenedBlock] = useState<Overview["blocks"][number] | null>(null);
   const [lesson, setLesson] = useState<Lesson | null>(null);
   const [selectedLesson, setSelectedLesson] = useState<ProgramLessonRow | null>(null);
   const [completion, setCompletion] = useState<Record<string, "pending" | "confirmed" | "failed">>({});
@@ -82,6 +84,7 @@ export function ProgramCatalog({ programs: items, status, retry }: {
       else {
         setLesson(null);
         setSelectedLesson(null);
+        setOpenedBlock(null);
         setBlock(null);
         setError("Чтобы открыть блок, обратитесь к куратору.");
       }
@@ -97,7 +100,7 @@ export function ProgramCatalog({ programs: items, status, retry }: {
     setError("");
     setLoading(true);
     try {
-      const result = await videoRequest<T>("/v1/programs", payload, controller.signal);
+      const result = await videoRequest<T>("/v1/programs", payload, AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]));
       if (!controller.signal.aborted) apply(result);
     } catch (error) {
       if (!controller.signal.aborted) setError(error instanceof Error ? error.message : "Не удалось открыть программу.");
@@ -112,6 +115,25 @@ export function ProgramCatalog({ programs: items, status, retry }: {
     setError("");
     setLesson(null);
     setSelectedLesson(null);
+  }
+
+  function openProgram(program: ProgramSummary) {
+    setOpenedProgram(program);
+    void load<Overview>({ action: "overview", programId: program.id }, setOverview);
+  }
+
+  function openBlock(trackId: string) {
+    const teaser = overview?.blocks.find((item) => item.trackId === trackId && item.available);
+    if (!overview || !teaser) return;
+    setOpenedBlock(teaser);
+    void load<ProgramBlockContent>({ action: "open", programId: overview.program.id, trackId }, (data) =>
+      setBlock({ ...data, id: trackId }));
+  }
+
+  function closeBlock() {
+    clearLesson();
+    setOpenedBlock(null);
+    setBlock(null);
   }
 
   function openLesson(row: ProgramLessonRow) {
@@ -164,20 +186,19 @@ export function ProgramCatalog({ programs: items, status, retry }: {
   const lessonPending = Boolean(lesson && pending.has(lesson.id));
   const lessonFailed = Boolean(lesson && !lessonCompleted && completion[progressKey(lesson.id)] === "failed");
   return <section className="space-y-4 border-b border-slate-200 pb-5" aria-label="Учебные программы">
-    {overview ? <>
+    {openedProgram ? <>
       <button type="button" className={button} onClick={() => {
-        clearLesson();
+        closeBlock();
+        setOpenedProgram(null);
         setOverview(null);
       }}><ArrowLeft size={16} aria-hidden />Все программы</button>
-      <h2 className="break-words text-lg font-semibold">{overview.program.title}</h2>
-      <p className="whitespace-pre-wrap break-words text-sm text-slate-600">{overview.program.description}</p>
-      <ProgramBlockList blocks={overview.blocks} onOpen={(trackId) => {
-        void load<ProgramBlockContent>({ action: "open", programId: overview.program.id, trackId }, (data) =>
-          setBlock({ ...data, id: trackId }));
-      }} />
-      {block ? <BlockDialog title={selectedLesson?.title ?? block.title}
-        description={lesson?.description ?? selectedLesson?.description ?? block.description}
-        onClose={() => { clearLesson(); setBlock(null); }} onBack={selectedLesson ? clearLesson : undefined}
+      <h2 className="break-words text-lg font-semibold">{overview?.program.title ?? openedProgram.title}</h2>
+      <p className="whitespace-pre-wrap break-words text-sm text-slate-600">{overview?.program.description ?? openedProgram.description}</p>
+      {overview ? <ProgramBlockList blocks={overview.blocks} onOpen={openBlock} /> : null}
+      {!overview && error ? <button type="button" className={button} onClick={() => openProgram(openedProgram)}>Повторить</button> : null}
+      {openedBlock ? <BlockDialog title={selectedLesson?.title ?? block?.title ?? openedBlock.title}
+        description={lesson?.description ?? selectedLesson?.description ?? block?.description ?? openedBlock.description}
+        onClose={closeBlock} onBack={selectedLesson ? clearLesson : undefined}
         footer={selectedLesson ? lesson && <>
           <button type="button"
             className={`inline-flex min-h-10 items-center gap-2 rounded-md px-3 py-2 text-sm font-semibold ${
@@ -187,7 +208,7 @@ export function ProgramCatalog({ programs: items, status, retry }: {
             {lessonCompleted ? "Материал изучен" : lessonPending ? "Сохраняем…" : "Завершить изучение"}
           </button>
           {lessonFailed ? <p role="alert" className="mt-2 text-sm text-red-700">Не удалось подтвердить сохранение. Повторите попытку.</p> : null}
-        </> : <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm font-medium text-slate-700">
+        </> : block && <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm font-medium text-slate-700">
           <span>Завершено материалов: {completed.size} из {block.lessons.length}</span>
           <progress aria-label="Прогресс блока" value={completed.size} max={block.lessons.length || 1}
             className="h-2 w-full max-w-48 accent-orange-600" />
@@ -211,6 +232,10 @@ export function ProgramCatalog({ programs: items, status, retry }: {
           {loading ? <p role="status" className="flex items-center gap-2 text-sm text-slate-600"><LoaderCircle size={16} className="animate-spin" aria-hidden /> Загружаем материал…</p> : null}
           {error ? <><p role="alert" className="text-sm text-red-700">{error}</p>
             <button type="button" className={button} onClick={() => openLesson(selectedLesson)}>Повторить</button></> : null}
+        </> : !block ? <>
+          {loading ? <p role="status" className="flex items-center gap-2 text-sm text-slate-600"><LoaderCircle size={16} className="animate-spin" aria-hidden /> Загружаем уроки…</p> : null}
+          {error ? <><p role="alert" className="text-sm text-red-700">{error}</p>
+            <button type="button" className={button} onClick={() => openBlock(openedBlock.trackId)}>Повторить</button></> : null}
         </> : block.lessons.length || block.infoBlocks?.length ?
           <TrackLessonList materials={block.lessons} infoBlocks={block.infoBlocks} completed={completed} pending={pending} onOpen={openLesson} /> :
           <p className="text-sm text-slate-600">В блоке пока нет материалов.</p>}
@@ -220,7 +245,7 @@ export function ProgramCatalog({ programs: items, status, retry }: {
       <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {items.map((program, index) => <li className="min-w-0" key={program.id}>
           <button type="button" className="w-full overflow-hidden rounded-lg border border-slate-200 bg-white text-left hover:border-orange-400"
-            disabled={loading} onClick={() => void load<Overview>({ action: "overview", programId: program.id }, setOverview)}>
+            onClick={() => openProgram(program)}>
             {program.coverUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img src={program.coverUrl} alt="" loading={index === 0 ? "eager" : "lazy"}
@@ -232,7 +257,7 @@ export function ProgramCatalog({ programs: items, status, retry }: {
         </li>)}
       </ul>
     </>}
-    {loading && !block ? <p role="status" className="text-sm text-slate-500">Загружаем…</p> : null}
-    {error && !block ? <p role="alert" className="text-sm text-red-700">{error}</p> : null}
+    {loading && !openedBlock ? <p role="status" className="text-sm text-slate-500">Загружаем программу…</p> : null}
+    {error && !openedBlock ? <p role="alert" className="text-sm text-red-700">{error}</p> : null}
   </section>;
 }
